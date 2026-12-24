@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ArriveSafe</string>
+    <string name="action_go">Go</string>
+    <string name="baking_title">Baking with Gemini</string>
+    <string name="label_prompt">Prompt</string>
+    <string name="prompt_placeholder">Provide a recipe for the baked goods in the image</string>
+    <string name="image1_description">Cupcake</string>
+    <string name="image2_description">Cookies</string>
+    <string name="image3_description">Cake</string>
+    <string name="results_placeholder">(Results will appear here)</string>
+    <string name="chess_bot_title">Chess.com Bot Control</string>
+    <string name="start_bot">Start Bot</string>
+    <string name="stop_bot">Stop Bot</string>
+    <string name="permission_title">Permission Required</string>
+    <string name="permission_message">This bot will automate chess moves on Chess.com. Do you grant permission to proceed? Use this ONLY for educational purposes or authorized matches.</string>
+    <string name="grant_permission">Grant Permission</string>
+    <string name="deny_permission">Cancel</string>
+    <string name="status_idle">Status: Idle</string>
+    <string name="status_running">Status: Running</string>
+    <string name="status_pending">Status: Waiting for Permission</string>
+    <string name="disclaimer">Warning: Using bots on Chess.com may result in account suspension.</string>
+</resources>
