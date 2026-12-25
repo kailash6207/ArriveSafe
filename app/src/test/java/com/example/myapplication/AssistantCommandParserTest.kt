@@ -92,7 +92,7 @@ class AssistantCommandParserTest {
         val contacts = listOf(
             "Kutral" to "+12025550100",
             "Raihaan Campus" to "+12025550101",
-            "Sharukesh Rao" to "+12025550102",
+            "Sharukesh Pillai" to "+12025550102",
             "Karthik" to "+12025550103",
             "Amma" to "+12025550104"
         )
@@ -116,8 +116,8 @@ class AssistantCommandParserTest {
         // Sharukesh variations
         for (heard in listOf("sharukesh", "sharukh", "shahrukh", "sarukesh", "charu kesh", "share cash", "sha rukesh")) {
             val m = ContactMatcher.findBestMatches(heard, contacts)
-            assertTrue("Expected '$heard' to match Sharukesh Rao", m.isNotEmpty())
-            assertEquals("Failed for '$heard'", "Sharukesh Rao", m.first().name)
+            assertTrue("Expected '$heard' to match Sharukesh Pillai", m.isNotEmpty())
+            assertEquals("Failed for '$heard'", "Sharukesh Pillai", m.first().name)
             assertTrue("Score too low for '$heard': ${m.first().score}", m.first().score >= 0.60)
         }
 
