@@ -2381,7 +2381,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         val fallback = androidResult?.takeIf { it.first.isNotBlank() && it.first != "Destination" }
         val result = if (fallback?.third == true) fallback.first to fallback.second
         else LocationHelper.reverseGeocodeNominatim(lat, lon, requireStreetOrBuilding = fallback != null)
-            ?: fallback?.let { it.first to it.second } ?: return null
+            ?: return null
         return LocationHelper.buildingLabel(lat, lon, result.first, result.second) to result.second
     }
 
