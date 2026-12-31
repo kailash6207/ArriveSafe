@@ -2346,12 +2346,26 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 @Suppress("DEPRECATION")
                 val addresses = geocoder.getFromLocation(lat, lon, 5).orEmpty()
-                addresses.firstOrNull { address ->
+                // Prefer a block/building within 75 m of the target.
+                val block = addresses.firstOrNull { address ->
                     address.featureName?.let { LocationHelper.isNamedBlock(it) } == true &&
                         address.hasLatitude() && address.hasLongitude() &&
                         LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude) <= 75f
-                }?.let { return@withTimeoutOrNull Triple(androidPlaceLabel(it), it.getAddressLine(0).orEmpty(), true) }
-                addresses.firstOrNull()?.let { address ->
+                }
+                if (block != null) {
+                    return@withTimeoutOrNull Triple(androidPlaceLabel(block), block.getAddressLine(0).orEmpty(), true)
+                }
+                // Otherwise pick the closest address within 2 km of the target.
+                val maxDistanceMeters = 2_000f
+                val best = addresses
+                    .filter { address ->
+                        address.hasLatitude() && address.hasLongitude() &&
+                        LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude) <= maxDistanceMeters
+                    }
+                    .minByOrNull { address ->
+                        LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude)
+                    }
+                best?.let { address ->
                     val name = androidPlaceLabel(address)
                     val feature = address.featureName.orEmpty()
                     val isSpecific = !address.thoroughfare.isNullOrBlank() ||
