@@ -237,53 +237,6 @@ object LocationHelper {
         return "https://www.google.com/maps/dir/?api=1&destination=${formatCoord(lat)}%2C${formatCoord(lon)}$origin"
     }
 
-    /**
-     * Builds an OSRM demo-server route query between two WGS84 points.
-     * OSRM expects `{longitude},{latitude}` pairs separated by `;`.
-     */
-    internal fun buildOsrmRouteUrl(originLat: Double, originLon: Double, destLat: Double, destLon: Double): String {
-        val origin = "${formatCoord(originLon)},${formatCoord(originLat)}"
-        val dest = "${formatCoord(destLon)},${formatCoord(destLat)}"
-        return "https://router.project-osrm.org/route/v1/driving/$origin;$dest?overview=false"
-    }
-
-    /**
-     * Parses the fastest route's total distance (meters) from an OSRM JSON response.
-     */
-    internal fun parseOsrmRouteDistance(body: String): Float? {
-        return try {
-            val json = JSONObject(body)
-            if (json.optString("code") != "Ok") return null
-            val routes = json.optJSONArray("routes") ?: return null
-            if (routes.length() <= 0) return null
-            val distance = routes.getJSONObject(0).optDouble("distance", -1.0)
-            if (distance < 0) null else distance.toFloat()
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    /**
-     * Fetches the driving distance (meters) between two WGS84 points via the
-     * public OSRM demo server. Returns null on any failure.
-     */
-    fun roadDistanceMeters(originLat: Double, originLon: Double, destLat: Double, destLon: Double): Float? {
-        if (!isValidLatLon(originLat, originLon) || !isValidLatLon(destLat, destLon)) return null
-        val url = buildOsrmRouteUrl(originLat, originLon, destLat, destLon)
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "ArriveSafe-Android/1.0")
-            .build()
-        return try {
-            val body = mapHttp.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null else response.body?.string()
-            } ?: return null
-            parseOsrmRouteDistance(body)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private val kumudamBlock = Regex("""\b(kumudh?am)\s+(?:block|black)\b""", RegexOption.IGNORE_CASE)
 
     internal fun normalizePlaceSearch(text: String): String = kumudamBlock.replace(text, "Kumudam Block")

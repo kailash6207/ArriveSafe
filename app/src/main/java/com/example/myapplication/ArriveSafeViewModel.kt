@@ -1543,8 +1543,8 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Refreshes the road (driving) distance from the current location to the
-     * saved destination pin via the OSRM routing service.
+     * Refreshes the straight-line (as-the-crow-flies) distance from the
+     * current location to the saved destination pin.
      */
     fun refreshRoadDistance() {
         roadDistanceJob?.cancel()
@@ -1559,11 +1559,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 current = getRecentUsableLastLocation(300_000L, 1000f)
             }
             val loc = current ?: return@launch
-            if (LocationHelper.distanceMeters(loc.latitude, loc.longitude, destLat, destLon) < 1f) return@launch
-            val road = withContext(Dispatchers.IO) {
-                LocationHelper.roadDistanceMeters(loc.latitude, loc.longitude, destLat, destLon)
-            } ?: return@launch
-            roadDistanceMeters = road
+            roadDistanceMeters = LocationHelper.distanceMeters(loc.latitude, loc.longitude, destLat, destLon)
         }
     }
 
@@ -1924,6 +1920,15 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 trimmedQuery.contains("maps.", ignoreCase = true) ||
                 trimmedQuery.contains("goo.gl", ignoreCase = true) ||
                 trimmedQuery.startsWith("geo:", ignoreCase = true)
+
+        // Show direct coordinate / full URL pins immediately, without waiting for the async path.
+        if (looksLikeCoordsOrUrl) {
+            val directPin = LocationHelper.parseCoordinatesOrMapsLink(trimmedQuery, resolveShortLinks = false)
+            if (directPin != null) {
+                searchResults = listOf(directPin)
+                return
+            }
+        }
 
         val local = if (trimmedQuery.isBlank() || looksLikeCoordsOrUrl) emptyList()
             else (findSavedPlaces(trimmedQuery) + matchingRecent(trimmedQuery))

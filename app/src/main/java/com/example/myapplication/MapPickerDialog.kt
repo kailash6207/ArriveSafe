@@ -12,7 +12,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -148,8 +147,6 @@ fun MapPickerDialog(
             }
         }
     }
-
-    val pinLift by animateDpAsState(targetValue = if (isPanning) (-10).dp else 0.dp, label = "pinLift")
 
     LaunchedEffect(userLat, userLon, userAccuracyMeters, isMapLoading) {
         if (!isMapLoading && userLat != null && userLon != null) {
@@ -294,7 +291,7 @@ fun MapPickerDialog(
                 contentDescription = "Target Pin",
                 tint = Color(0xFFDC2626),
                 modifier = Modifier
-                    .offset(y = (-17).dp + pinLift)
+                    .offset(y = (-17).dp)
                     .size(34.dp)
             )
         }
@@ -461,7 +458,9 @@ fun MapPickerDialog(
                                         searchResults = emptyList()
                                         searchPin = place
                                         enteredName = null
-                                        isPanning = true
+                                        selectedLat = place.latitude
+                                        selectedLon = place.longitude
+                                        isPanning = false
                                         map.evaluateJavascript("flyPinTo(${place.latitude}, ${place.longitude}, 17);", null)
                                     }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -852,6 +851,9 @@ private fun buildLeafletHtml(
   map.on('move', function() {
     var c = map.getCenter();
     radiusCircle.setLatLng(c);
+    if (window.AndroidBridge) {
+      window.AndroidBridge.onPinMoved(c.lat, c.lng, true);
+    }
   });
 
   map.on('moveend', function() {

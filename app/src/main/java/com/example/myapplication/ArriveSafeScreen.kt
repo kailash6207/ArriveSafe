@@ -314,7 +314,7 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                             )
                             viewModel.roadDistanceMeters?.let { road ->
                                 Text(
-                                    text = "Road distance: ${LocationHelper.formatDistance(road)}",
+                                    text = "Distance from current location: ${LocationHelper.formatDistance(road)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.primary
                                 )
@@ -652,7 +652,7 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                                 }
                                 viewModel.roadDistanceMeters?.let { road ->
                                     Text(
-                                        text = "Road distance from current location: ${LocationHelper.formatDistance(road)}",
+                                        text = "Distance from current location: ${LocationHelper.formatDistance(road)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = colors.onTertiaryContainer
                                     )
@@ -905,6 +905,6 @@ private fun DestinationDirectionsButton(isOpening: Boolean, onClick: () -> Unit)
             Spacer(Modifier.width(6.dp))
             Text(if (isOpening) "Finding current location…" else "Directions")
         }
-        Text("Road distance and ETA in Google Maps", style = MaterialTheme.typography.labelSmall)
+        Text("Open Google Maps for turn-by-turn directions", style = MaterialTheme.typography.labelSmall)
     }
 }
