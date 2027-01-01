@@ -18,6 +18,18 @@ class TownshipPlacesTest {
     }
 
     @Test
+    fun townshipPrefixesAreRecognizedAsLocalQueries() {
+        assertTrue(TownshipPlaces.isTownshipQuery("anupura"))
+        assertTrue(TownshipPlaces.isTownshipQuery("Anupuram NESCO"))
+        assertTrue(TownshipPlaces.isTownshipQuery("kalpak"))
+        assertTrue(TownshipPlaces.isTownshipQuery("pudupat bus"))
+        assertTrue(TownshipPlaces.isTownshipQuery("nesco"))
+        assertTrue(TownshipPlaces.isTownshipQuery("Anupura, Madhya Pradesh"))
+        assertTrue(!TownshipPlaces.isTownshipQuery("ana"))
+        assertTrue(!TownshipPlaces.isTownshipQuery("Paris"))
+    }
+
+    @Test
     fun sharedVenueAndAreaResultsKeepTheirOwnLabels() {
         val convention = TownshipPlaces.search("Convention Centre Anupuram").single()
         val aic = TownshipPlaces.search("AIC IGCAR FAST Foundation").single()

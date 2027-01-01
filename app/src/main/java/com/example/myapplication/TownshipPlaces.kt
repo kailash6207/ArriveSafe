@@ -113,8 +113,12 @@ internal object TownshipPlaces {
             .map { it.place }
     }
 
-    fun isTownshipQuery(query: String): Boolean =
-        PlaceNames.words(query).any { it in localities || it == "nesco" || it == "aeeccs" }
+    fun isTownshipQuery(query: String): Boolean {
+        val placeTerms = localities + setOf("nesco", "aeeccs")
+        return PlaceNames.words(query).any { term ->
+            term.length >= 4 && placeTerms.any { it == term || it.startsWith(term) }
+        }
+    }
 
     fun nameAtPin(lat: Double, lon: Double): PlaceResult? {
         if (lat !in 12.49..12.57 || lon !in 80.11..80.17) return null

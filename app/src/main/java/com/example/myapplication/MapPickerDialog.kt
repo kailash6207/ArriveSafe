@@ -160,10 +160,8 @@ internal fun MapPickerDialog(
     var isSearching by remember { mutableStateOf(false) }
     var showNoResults by remember { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
-    fun search() {
-        val query = searchQuery.trim()
-        if (query.isEmpty() || isSearching) return
-        focusManager.clearFocus()
+    fun startSearch(query: String) {
+        if (query.isEmpty()) return
         searchJob?.cancel()
         searchResults = emptyList()
         showNoResults = false
@@ -176,6 +174,21 @@ internal fun MapPickerDialog(
                 if (currentCoroutineContext().isActive) isSearching = false
             }
         }
+    }
+
+    fun search() {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) return
+        focusManager.clearFocus()
+        startSearch(query)
+    }
+
+    // Live suggestions while typing, matching the home-screen search behavior.
+    LaunchedEffect(searchQuery, offlineOnly) {
+        val query = searchQuery.trim()
+        if (query.length < 2) return@LaunchedEffect
+        delay(350L)
+        if (!isSearching && searchResults.isEmpty() && !showNoResults) startSearch(query)
     }
 
     LaunchedEffect(userLat, userLon, userAccuracyMeters, isMapLoading) {
