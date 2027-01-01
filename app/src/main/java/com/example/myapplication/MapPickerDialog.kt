@@ -120,23 +120,22 @@ internal fun MapPickerDialog(
     }
     var nearbyPin by remember { mutableStateOf<PlaceResult?>(null) }
     var enteredName by remember { mutableStateOf<String?>(null) }
-    val atInitialPin = LocationHelper.distanceMeters(selectedLat, selectedLon, initialLat, initialLon) <= 1f
-    val selectedPlace = searchPin?.takeIf {
-        (offlineSearchPin || !it.isApproximateArea) &&
-            LocationHelper.distanceMeters(selectedLat, selectedLon, it.latitude, it.longitude) <= 1f
-    }
-    val preferredPlace = selectedPlace ?: findSavedPlaceNearPin(selectedLat, selectedLon)
-    val nearbyPlace = nearbyPin?.takeIf { it.latitude == selectedLat && it.longitude == selectedLon }
-    val pinName = enteredName ?: when {
-        preferredPlace != null -> preferredPlace.name
-        atInitialPin && !LocationHelper.needsPinName(initialName) -> initialName
-        else -> nearbyPlace?.name?.takeUnless(LocationHelper::needsPinName).orEmpty()
-    }
-    val pinAddress = when {
-        preferredPlace != null && preferredPlace.address.isNotBlank() -> preferredPlace.address
-        atInitialPin && initialAddress.isNotBlank() -> initialAddress
-        else -> nearbyPlace?.address.orEmpty()
-    }
+    val pin = MapPinLogic.resolve(
+        selectedLat = selectedLat,
+        selectedLon = selectedLon,
+        initialLat = initialLat,
+        initialLon = initialLon,
+        initialName = initialName,
+        initialAddress = initialAddress,
+        enteredName = enteredName,
+        searchPin = searchPin,
+        offlineSearchPin = offlineSearchPin,
+        savedPlace = findSavedPlaceNearPin(selectedLat, selectedLon),
+        nearbyPin = nearbyPin
+    )
+    val preferredPlace = pin.preferredPlace
+    val pinName = pin.name
+    val pinAddress = pin.address
     val activeRouteMode = routeMode
 
     fun closeRoutePreview() {
@@ -328,6 +327,32 @@ internal fun MapPickerDialog(
                     .offset(y = (-17).dp)
                     .size(34.dp)
             )
+        }
+
+        // Destination name bubble above the pin so the place name stays visible on the map.
+        if (!isMapLoading && activeRouteMode == null && pinName.isNotBlank()) Box(
+            modifier = Modifier.align(Alignment.Center),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .offset(y = (-54).dp)
+                    .widthIn(max = 290.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = colors.surface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, colors.outlineVariant),
+                shadowElevation = 6.dp
+            ) {
+                Text(
+                    text = pinName,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = colors.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         if (isMapLoading) {
@@ -681,7 +706,7 @@ internal fun MapPickerDialog(
                     onValueChange = { enteredName = it },
                     label = { Text("Destination name for SMS") },
                     placeholder = { Text("Building or place name") },
-                    singleLine = true,
+                    maxLines = 2,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Done
@@ -697,7 +722,7 @@ internal fun MapPickerDialog(
                     },
                     color = colors.onSurfaceVariant,
                     fontSize = 13.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
