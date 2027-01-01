@@ -110,7 +110,6 @@ class ArrivalService : Service() {
     private var targetIncludeTime: Boolean = true
     private var targetIncludeBattery: Boolean = true
     private var targetIncludeMapsLink: Boolean = true
-    private var targetNotifyIfAlreadyThere: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -156,8 +155,6 @@ class ArrivalService : Service() {
             ?: prefs.getBoolean("include_battery", true)
         val includeMapsLink = intent?.getBooleanExtra("include_maps_link", true)
             ?: prefs.getBoolean("include_maps_link", true)
-        val notifyIfAlreadyThere = intent?.getBooleanExtra("notify_already_there", false)
-            ?: prefs.getBoolean("notify_already_there", false)
 
         if (isActive && locationCallback != null && targetLat == destLat && targetLon == destLon &&
             targetRadius == radius && targetPhone == phoneNumber && targetDestName == destName
@@ -187,7 +184,6 @@ class ArrivalService : Service() {
             targetIncludeTime = includeTime
             targetIncludeBattery = includeBattery
             targetIncludeMapsLink = includeMapsLink
-            targetNotifyIfAlreadyThere = notifyIfAlreadyThere
 
             startAdaptiveTracking()
         } else {
@@ -375,13 +371,12 @@ class ArrivalService : Service() {
 
         // A background check may already have seen the phone outside the zone.
         wasOutside = wasOutside || prefs.getBoolean("was_outside", false)
-        targetNotifyIfAlreadyThere = prefs.getBoolean("notify_already_there", targetNotifyIfAlreadyThere)
         val eval = ArrivalEvaluator.evaluate(
             distanceMeters = distanceMeters,
             locationAccuracyMeters = accuracy,
             targetRadius = targetRadius,
             previousWasOutside = wasOutside,
-            notifyIfAlreadyThere = targetNotifyIfAlreadyThere
+            notifyIfAlreadyThere = true
         )
 
         if (eval.wasOutside != wasOutside) {
@@ -389,8 +384,7 @@ class ArrivalService : Service() {
             prefs.edit().putBoolean("was_outside", wasOutside).apply()
         }
 
-        val waitingToArm = eval.isWithinArrivalZone && !eval.wasOutside && !targetNotifyIfAlreadyThere
-        TripTrackerState.update(distanceMeters, speed, accuracy, waitingToArm, LocationHelper.fixElapsedMillis(location))
+        TripTrackerState.update(distanceMeters, speed, accuracy, LocationHelper.fixElapsedMillis(location))
         trackingHandler.removeCallbacks(locationExpired)
         trackingHandler.postDelayed(locationExpired, TripTrackerState.LIVE_FIX_TIMEOUT_MILLIS)
 
@@ -404,7 +398,7 @@ class ArrivalService : Service() {
             "wasOutside=$wasOutside, confirmedTrigger=$confirmedTrigger)"
         )
 
-        updateNotificationDistance(targetDestName, eval, accuracy, waitingToArm)
+        updateNotificationDistance(targetDestName, eval, accuracy)
 
         if (confirmedTrigger && !isArrivalTriggered) {
             isArrivalTriggered = true
@@ -440,17 +434,11 @@ class ArrivalService : Service() {
     private fun updateNotificationDistance(
         destName: String,
         evaluation: ArrivalEvaluator.EvaluationResult,
-        accuracy: Float?,
-        waitingToArm: Boolean
+        accuracy: Float?
     ) {
         val distanceMeters = evaluation.distanceMeters
         val accText = if (accuracy != null) " • ±${accuracy.toInt()}m" else ""
         val distText = when {
-            waitingToArm -> String.format(
-                Locale.US,
-                "Inside %s zone (%dm) — leave %dm to arm$accText",
-                destName, distanceMeters.toInt(), evaluation.effectiveRadius.toInt()
-            )
             distanceMeters >= 50_000f -> {
                 String.format(Locale.US, "%s • %.0f km straight-line (Battery Saver)", destName, distanceMeters / 1000f)
             }
@@ -633,8 +621,7 @@ class ArrivalService : Service() {
             message: String,
             includeTime: Boolean,
             includeBattery: Boolean = true,
-            includeMapsLink: Boolean,
-            notifyIfAlreadyThere: Boolean
+            includeMapsLink: Boolean
         ) {
             val intent = Intent(context, ArrivalService::class.java).apply {
                 putExtra("dest_lat", destLat)
@@ -646,7 +633,6 @@ class ArrivalService : Service() {
                 putExtra("include_time", includeTime)
                 putExtra("include_battery", includeBattery)
                 putExtra("include_maps_link", includeMapsLink)
-                putExtra("notify_already_there", notifyIfAlreadyThere)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

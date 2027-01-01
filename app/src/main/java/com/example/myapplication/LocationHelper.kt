@@ -129,6 +129,13 @@ object LocationHelper {
         return if (isValidLatLon(lat, lon)) lat to lon else null
     }
 
+    internal fun isCoordinateOrMapsInput(input: String): Boolean {
+        val text = input.trim()
+        if (extractDirectLatLon(text) != null || text.startsWith("geo:", ignoreCase = true)) return true
+        val url = (if ("://" in text) text else "https://$text").toHttpUrlOrNull() ?: return false
+        return isTrustedMapsUrl(url)
+    }
+
     internal fun extractCoordinatesFromUrl(url: String): Pair<Double, Double>? {
         // Google Maps exact pin format: !3d<lat>!4d<lon> (prefer over @viewport center)
         val dataPinRegex = Regex("""!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)""")
@@ -205,13 +212,13 @@ object LocationHelper {
         }
     }
 
-    private fun getNominatimJson(url: String): String? {
+    internal fun getMapJson(url: String, includeBadRequest: Boolean = false): String? {
         val request = Request.Builder().url(url)
             .header("User-Agent", "ArriveSafe-Android/1.0")
             .header("Accept-Language", "en")
             .build()
         return mapHttp.newCall(request).execute().use { response ->
-            if (response.isSuccessful) response.body?.string() else null
+            if (response.isSuccessful || (includeBadRequest && response.code == 400)) response.body?.string() else null
         }
     }
 
@@ -298,7 +305,7 @@ object LocationHelper {
                 ""
             }
             val urlStr = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=$limit&q=$encoded$viewboxParam"
-            val body = getNominatimJson(urlStr) ?: return emptyList()
+            val body = getMapJson(urlStr) ?: return emptyList()
 
             val jsonArray = JSONArray(body)
             val results = mutableListOf<PlaceResult>()
@@ -335,7 +342,7 @@ object LocationHelper {
         }
     }
 
-    private fun computeSuggestedAreaRadius(bbox: JSONArray?, category: String, type: String): Int? {
+    internal fun computeSuggestedAreaRadius(bbox: JSONArray?, category: String, type: String): Int? {
         val isAreaOrCampus = category == "place" ||
             type in setOf("university", "college", "school", "campus", "quarter", "suburb", "neighbourhood", "village", "town", "city", "industrial", "park")
         if (!isAreaOrCampus || bbox == null || bbox.length() < 4) return null
@@ -351,26 +358,16 @@ object LocationHelper {
         return if (halfSpan >= 250) halfSpan.coerceIn(350, 1500) else null
     }
 
-    /**
-     * Reverse-geocodes exact coordinates via Nominatim as a fallback when Android Geocoder fails.
-     */
-    fun reverseGeocodeNominatim(
-        lat: Double,
-        lon: Double,
-        requireStreetOrBuilding: Boolean = false
-    ): Pair<String, String>? {
+    /** Looks up the OpenStreetMap feature near a pin without moving the pin. */
+    internal fun reverseGeocodeNominatim(lat: Double, lon: Double): PinLabel? {
         return try {
-            val urlStr = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&addressdetails=1"
-            val body = getNominatimJson(urlStr) ?: return null
-
+            val urlStr = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&addressdetails=1&namedetails=1"
+            val body = getMapJson(urlStr) ?: return null
             val obj = JSONObject(body)
-            // Reverse lookup returns the nearest indexed feature, which may just be an area.
-            if (requireStreetOrBuilding && obj.optInt("place_rank") < 26) return null
-            val displayName = obj.optString("display_name")
-            val name = obj.optString("name").ifEmpty {
-                displayName.split(",").take(2).joinToString(",").trim()
-            }
-            if (name.isNotEmpty()) PlaceNames.fromOsm(obj, name) to displayName else null
+            val featureLat = obj.optDouble("lat")
+            val featureLon = obj.optDouble("lon")
+            if (!isValidLatLon(featureLat, featureLon)) return null
+            PlaceNames.reverseOsmLabel(obj, distanceMeters(lat, lon, featureLat, featureLon))
         } catch (e: Exception) {
             Log.w(TAG, "Nominatim reverse lookup failed")
             null

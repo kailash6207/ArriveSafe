@@ -18,18 +18,19 @@ import androidx.core.app.NotificationCompat
 class SmsStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val phone = intent.getStringExtra("phone") ?: "recipient"
-        if (resultCode == Activity.RESULT_OK) {
-            Log.d("SmsStatusReceiver", "Carrier accepted SMS")
-            return
-        }
-
         val reason = when (resultCode) {
+            Activity.RESULT_OK -> null
             SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "Generic carrier/SIM failure (check SMS balance or SIM status)"
             SmsManager.RESULT_ERROR_RADIO_OFF -> "Cellular radio is turned off (Airplane mode)"
             SmsManager.RESULT_ERROR_NULL_PDU -> "Invalid SMS PDU"
             SmsManager.RESULT_ERROR_NO_SERVICE -> "No cellular network service"
             SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> "SMS rate limit exceeded"
             else -> "Carrier error code $resultCode"
+        }
+        SmsSender.recordArrivalSmsResult(context, intent, reason)
+        if (reason == null) {
+            Log.d("SmsStatusReceiver", "Android confirmed SMS part sent")
+            return
         }
         Log.e("SmsStatusReceiver", "SMS send failed: $reason")
         showFailureNotification(context, phone, reason)
@@ -51,7 +52,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setContentTitle("ArriveSafe: SMS Failed to $phone")
                 .setContentText(reason)
-                .setStyle(NotificationCompat.BigTextStyle().bigText("Could not send arrival SMS to $phone: $reason"))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Could not send SMS to $phone: $reason"))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .build()

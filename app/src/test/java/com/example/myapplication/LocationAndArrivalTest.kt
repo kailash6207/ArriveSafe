@@ -85,6 +85,7 @@ class LocationAndArrivalTest {
     @Test
     fun parseGoogleMapsUrl_prefersExactDataPinOverViewport() {
         val url = "https://www.google.com/maps/place/Kumudam+Block/@12.5550,80.1240,15z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d12.564891!4d80.122962"
+        assertTrue(LocationHelper.isCoordinateOrMapsInput(url))
         val result = LocationHelper.parseCoordinatesOrMapsLink(url, resolveShortLinks = false)
         assertNotNull(result)
         assertEquals("Kumudam Block", result!!.name)

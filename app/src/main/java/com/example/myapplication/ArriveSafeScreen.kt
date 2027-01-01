@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
 import android.speech.RecognizerIntent
+import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +16,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,9 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -42,12 +50,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.myapplication.ui.theme.Appearance
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
+internal fun ArriveSafeScreen(
+    appearance: Appearance,
+    onAppearanceChange: (Appearance) -> Unit,
+    viewModel: ArriveSafeViewModel = viewModel()
+) {
     val context = LocalContext.current
-    val scrollState = rememberScrollState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner) {
@@ -144,19 +158,39 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
     }
 
     val colors = MaterialTheme.colorScheme
+    val navigationScope = rememberCoroutineScope()
+    val sectionRequesters = remember { DashboardSection.entries.associateWith { BringIntoViewRequester() } }
+    val sectionRevealHeight = with(LocalDensity.current) { 144.dp.toPx() }
+    var selectedSection by remember { mutableStateOf(DashboardSection.Destination) }
+    fun navigateTo(section: DashboardSection) {
+        selectedSection = section
+        navigationScope.launch {
+            sectionRequesters.getValue(section).bringIntoView(Rect(0f, 0f, 1f, sectionRevealHeight))
+        }
+    }
+
+    AmbientCanvas()
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.primaryContainer,
-                    titleContentColor = colors.onPrimaryContainer
+                    containerColor = colors.background.copy(alpha = 0.48f),
+                    titleContentColor = colors.onSurface
                 ),
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("ArriveSafe", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Place, contentDescription = null, tint = colors.primary)
+                        Text(
+                            "ArriveSafe",
+                            modifier = Modifier.weight(1f, fill = false),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (viewModel.isGeofenceActive) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -174,6 +208,7 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                     }
                 },
                 actions = {
+                    AppearanceMenu(appearance, onAppearanceChange)
                     if (viewModel.isBatteryOptimized) {
                         IconButton(onClick = { viewModel.requestBatteryOptimizationExemption(context) }) {
                             Icon(
@@ -201,14 +236,11 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        DashboardFrame(
+            padding = padding,
+            selected = selectedSection,
+            onSelect = ::navigateTo
+        ) { wideLayout ->
             // Compact Permission Banner (only shown if needed)
             val corePermissionsGranted = viewModel.hasLocationPermission && viewModel.hasSmsPermission
             if (!corePermissionsGranted) {
@@ -290,17 +322,9 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                 val distMeters = TripTrackerState.liveDistanceMeters
                 val speedKmh = TripTrackerState.liveSpeedKmh
                 val accuracyMeters = TripTrackerState.liveAccuracyMeters
-                val waitingToArm = TripTrackerState.waitingToLeaveZone
                 val progressFraction = TripTrackerState.getProgressFraction(radiusFloat)
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                GlassPanel(Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -347,24 +371,14 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                                 style = MaterialTheme.typography.labelSmall
                             )
                             if (distMeters != null) {
-                                val status = when {
-                                    waitingToArm -> "Inside zone · Waiting to leave"
-                                    distMeters <= radiusFloat -> "Inside zone"
-                                    else -> "Outside zone"
-                                }
+                                val status = if (distMeters <= radiusFloat) "Inside zone" else "Outside zone"
                                 Text(
                                     text = status,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (waitingToArm) colors.tertiary else colors.primary
+                                    color = colors.primary
                                 )
                             }
-                        }
-                        if (waitingToArm) {
-                            Text(
-                                text = "Turn on “Notify if already inside zone” to send from here.",
-                                style = MaterialTheme.typography.labelSmall
-                            )
                         }
                         DestinationDirectionsButton(viewModel.isOpeningDirections) { viewModel.openDirections(context) }
                     }
@@ -398,26 +412,35 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                 }
             }
 
-            // 1. DESTINATION CARD (Top & Compact)
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            val destinationContent: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    GlassHeading("Destination")
                     OutlinedTextField(
                         value = viewModel.searchQuery,
                         onValueChange = { viewModel.searchLocation(it) },
                         label = { Text("Search Destination") },
                         placeholder = { Text("Place, coords, or Maps link") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            viewModel.searchLocation(viewModel.searchQuery, submit = true)
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                         leadingIcon = { Icon(Icons.Default.Search, null) },
                         trailingIcon = {
                             if (viewModel.isSearching) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             } else if (viewModel.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.searchLocation("") }) {
-                                    Icon(Icons.Default.Clear, null)
+                                Row {
+                                    IconButton(onClick = { viewModel.searchLocation("") }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear destination search")
+                                    }
+                                    IconButton(onClick = { viewModel.searchLocation(viewModel.searchQuery, submit = true) }) {
+                                        Icon(Icons.Default.Search, contentDescription = "Search OpenStreetMap")
+                                    }
                                 }
                             }
                         }
@@ -502,6 +525,11 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                                 }
                             }
                         }
+                    } else if (!viewModel.isSearching && viewModel.searchQuery.trim().length >= 2) {
+                        PlaceSearchFallback(
+                            query = viewModel.searchQuery,
+                            onSearchInMaps = { viewModel.searchInGoogleMaps(context, viewModel.searchQuery) }
+                        )
                     }
 
                     // Quick Location Buttons: Current | Pick on Map | Coords
@@ -509,11 +537,12 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilledTonalButton(
+                        GlassButton(
                             onClick = { viewModel.setCurrentLocation() },
                             modifier = Modifier.weight(1f),
                             enabled = viewModel.hasLocationPermission && !viewModel.isLocating,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            accent = colors.secondary,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) {
                             if (viewModel.isLocating) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -525,19 +554,21 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                                 Text("Current", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        FilledTonalButton(
+                        GlassButton(
                             onClick = { viewModel.openMapPicker() },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            accent = colors.secondary,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.AddLocationAlt, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Map Pin", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
-                        OutlinedButton(
+                        GlassButton(
                             onClick = { showManualCoords = !showManualCoords },
-                            modifier = Modifier.weight(0.85f),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            modifier = Modifier.weight(1f),
+                            accent = if (showManualCoords) colors.primary else colors.secondary,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.PinDrop, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -549,37 +580,17 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                     var manualLat by remember(viewModel.latitude) { mutableStateOf(viewModel.latitude) }
                     var manualLon by remember(viewModel.longitude) { mutableStateOf(viewModel.longitude) }
                     AnimatedVisibility(visible = showManualCoords) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = manualLat,
-                                onValueChange = { manualLat = it },
-                                label = { Text("Lat") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = manualLon,
-                                onValueChange = { manualLon = it },
-                                label = { Text("Lon") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    viewModel.applyManualCoordinates(manualLat, manualLon, viewModel.destinationName)
-                                    showManualCoords = false
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
-                            ) {
-                                Text("Set")
+                        CoordinateEditor(
+                            latitude = manualLat,
+                            longitude = manualLon,
+                            onLatitudeChange = { manualLat = it },
+                            onLongitudeChange = { manualLon = it },
+                            onApply = {
+                                viewModel.applyManualCoordinates(manualLat, manualLon).also { applied ->
+                                    if (applied) showManualCoords = false
+                                }
                             }
-                        }
+                        )
                     }
 
                     if (viewModel.latitude.isNotEmpty() && viewModel.longitude.isNotEmpty() && viewModel.searchResults.isEmpty()) {
@@ -604,7 +615,10 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                             color = colors.tertiaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(
+                                modifier = Modifier.padding(start = 10.dp, top = 8.dp, end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 OutlinedTextField(
                                     value = nameField,
                                     onValueChange = { updated ->
@@ -614,10 +628,8 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                                         }
                                     },
                                     label = { Text("Destination Name") },
-                                    supportingText = {
-                                        Text("Arrival SMS: ${SmsSender.arrivalText(destinationName, viewModel.message)}")
-                                    },
-                                    maxLines = 4,
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                                     modifier = Modifier.fillMaxWidth().onFocusChanged { nameFocused = it.isFocused }
@@ -626,43 +638,49 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                                     Text(
                                         text = viewModel.resolvedAddress,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onTertiaryContainer
+                                        color = colors.onTertiaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val accLabel = viewModel.destinationAccuracyMeters?.let { " • ±${it.toInt()}m GPS" } ?: ""
-                                    Text(
-                                        text = "${viewModel.latitude}, ${viewModel.longitude}$accLabel",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onTertiaryContainer,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        viewModel.roadDistanceMeters?.let { distance ->
+                                            Text(
+                                                text = "${LocationHelper.formatDistance(distance)} away",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onTertiaryContainer
+                                            )
+                                        }
+                                    }
                                     IconButton(onClick = { viewModel.saveCurrentDestinationBookmark() }) {
                                         Icon(Icons.Default.BookmarkAdd, contentDescription = "Save Place", tint = colors.tertiary)
                                     }
                                     IconButton(onClick = { viewModel.openInMaps(context) }) {
                                         Icon(Icons.Default.Map, contentDescription = "View on Maps", tint = colors.tertiary)
                                     }
+                                    IconButton(
+                                        onClick = { viewModel.openDirections(context) },
+                                        enabled = !viewModel.isOpeningDirections
+                                    ) {
+                                        if (viewModel.isOpeningDirections) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(Icons.Default.Directions, contentDescription = "Directions", tint = colors.tertiary)
+                                        }
+                                    }
                                     IconButton(onClick = { viewModel.clearDestination() }) {
                                         Icon(Icons.Default.Close, contentDescription = "Clear Destination")
                                     }
                                 }
-                                viewModel.roadDistanceMeters?.let { road ->
-                                    Text(
-                                        text = "Distance from current location: ${LocationHelper.formatDistance(road)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onTertiaryContainer
-                                    )
-                                }
-                                DestinationDirectionsButton(viewModel.isOpeningDirections) { viewModel.openDirections(context) }
                             }
                         }
                     }
 
-                    // Compact Trigger Radius Chips + Already-Inside Switch
+                    // Compact Trigger Radius Chips
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -711,43 +729,15 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Notify if already inside zone",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Switch(
-                            checked = viewModel.notifyIfAlreadyThere,
-                            onCheckedChange = { viewModel.updateNotifyIfAlreadyThere(it) }
-                        )
-                    }
-                    if (!viewModel.notifyIfAlreadyThere) {
-                        Text(
-                            text = "Starting inside? SMS waits until you leave and re-enter.",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
                 }
             }
 
-            // 2. COMPACT CONTACT FIELD (Right above Start Monitoring)
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = colors.secondaryContainer,
-                    contentColor = colors.onSecondaryContainer
-                )
-            ) {
+            val contactsContent: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    GlassHeading("Arrival contacts")
                     OutlinedTextField(
                         value = viewModel.phoneNumber,
                         onValueChange = { viewModel.onPhoneNumberChanged(it) },
@@ -822,36 +812,58 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
                 }
             }
 
-            // 3. PRIMARY ACTION RIGHT HERE (Zero scrolling needed!)
-            if (!viewModel.isGeofenceActive) {
-                Button(
-                    onClick = { viewModel.startMonitoring() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    enabled = viewModel.getRecipientNumbers().isNotEmpty() && viewModel.latitude.trim().isNotEmpty()
-                ) {
-                    Icon(Icons.Default.Navigation, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Start Monitoring Arrival", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = { viewModel.stopMonitoring() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Stop Monitoring", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            val monitoringContent: @Composable () -> Unit = {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassHeading("Arrival monitoring")
+                    Text(
+                        if (viewModel.isGeofenceActive) "Watching for your arrival" else "Send an SMS when you reach the destination",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                    ArrivalSmsStatusRow(viewModel.arrivalSmsStatus, viewModel.legacyArrivalSmsTime)
+                    if (!viewModel.isGeofenceActive) {
+                        GlassButton(
+                            onClick = { viewModel.startMonitoring() },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            enabled = viewModel.getRecipientNumbers().isNotEmpty() && viewModel.latitude.isNotBlank()
+                        ) {
+                            Icon(Icons.Default.Navigation, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Start Monitoring Arrival", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        GlassButton(
+                            onClick = { viewModel.stopMonitoring() },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            accent = colors.error
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Stop Monitoring", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            val destinationModifier = Modifier.fillMaxWidth()
+                .bringIntoViewRequester(sectionRequesters.getValue(DashboardSection.Destination))
+            val contactsModifier = Modifier.fillMaxWidth()
+                .bringIntoViewRequester(sectionRequesters.getValue(DashboardSection.Contacts))
+            val monitoringModifier = Modifier.fillMaxWidth()
+                .bringIntoViewRequester(sectionRequesters.getValue(DashboardSection.Monitoring))
+            if (wideLayout) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassPanel(Modifier.weight(2f).then(destinationModifier), destinationContent)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GlassPanel(contactsModifier, contactsContent)
+                        GlassPanel(monitoringModifier, monitoringContent)
+                    }
+                }
+            } else {
+                GlassPanel(destinationModifier, destinationContent)
+                GlassPanel(contactsModifier, contactsContent)
+                GlassPanel(monitoringModifier, monitoringContent)
+            }
         }
     }
 
@@ -867,7 +879,12 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
             radiusMeters = viewModel.radius.toFloatOrNull() ?: 350f,
             findSavedPlaceNearPin = viewModel::findSavedPlaceNearPin,
             onResolveAddress = { lat, lon -> viewModel.lookupPinAddress(lat, lon) },
-            onSearchPlaces = { query -> viewModel.searchPlacesForMapPicker(query) },
+            onSearchPlaces = viewModel::searchPlacesForMapPicker,
+            offlinePlacesInstalled = viewModel.offlinePlacesInstalled,
+            importingOfflinePlaces = viewModel.importingOfflinePlaces,
+            onImportOfflinePlaces = viewModel::importOfflinePlaces,
+            onSearchInMaps = { query -> viewModel.searchInGoogleMaps(context, query) },
+            onPreviewRoute = viewModel::previewMapRoute,
             onConfirm = viewModel::confirmMapPin,
             onDismiss = { viewModel.showMapPicker = false }
         )
@@ -894,6 +911,151 @@ fun ArriveSafeScreen(viewModel: ArriveSafeViewModel = viewModel()) {
             },
             onDismiss = { viewModel.showAssistantSheet = false }
         )
+    }
+}
+
+@Composable
+private fun AppearanceMenu(appearance: Appearance, onAppearanceChange: (Appearance) -> Unit) {
+    var showChoices by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { showChoices = true }) {
+            val icon = when (appearance) {
+                Appearance.Light -> Icons.Default.LightMode
+                Appearance.Dark -> Icons.Default.DarkMode
+                Appearance.System -> Icons.Default.BrightnessAuto
+            }
+            Icon(icon, contentDescription = "Appearance: ${appearance.label}")
+        }
+        DropdownMenu(expanded = showChoices, onDismissRequest = { showChoices = false }) {
+            Appearance.entries.forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(choice.label) },
+                    trailingIcon = {
+                        if (choice == appearance) Icon(Icons.Default.Check, contentDescription = "Selected")
+                    },
+                    onClick = {
+                        showChoices = false
+                        onAppearanceChange(choice)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArrivalSmsStatusRow(status: ArrivalSmsStatus?, legacyTime: Long) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val timedOut by produceState(false, status) {
+        value = false
+        if (status != null && status.pendingCount > 0) {
+            val remaining = 120_000L - (System.currentTimeMillis() - status.updatedAt)
+            if (remaining > 0) delay(remaining)
+            value = true
+        }
+    }
+    val title = when {
+        status == null -> if (legacyTime > 0) "Send unconfirmed" else "No SMS sent yet"
+        status.failedCount == status.recipients.size -> "Failed"
+        status.failedCount > 0 -> "Partially failed"
+        status.pendingCount == 0 -> "Sent"
+        timedOut -> "Send unconfirmed"
+        else -> "Queued"
+    }
+    val timestamp = status?.updatedAt ?: legacyTime
+    val caption = when {
+        status?.failedCount == 1 && status.recipients.size == 1 -> status.failureReason
+        status != null && status.recipients.size > 1 ->
+            "${status.sentCount} sent · ${status.failedCount} failed · ${status.pendingCount} unconfirmed"
+        status?.sentCount == 1 -> "Recipient delivery not confirmed."
+        status?.pendingCount == 1 -> if (timedOut) "No send confirmation from Android." else "Waiting for Android to confirm the send."
+        legacyTime > 0 -> "The earlier version recorded only when the SMS was queued."
+        else -> null
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .clip(RoundedCornerShape(12.dp))
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            "Latest arrival SMS: $title",
+            color = if ((status?.failedCount ?: 0) > 0) colors.error else colors.primary,
+            style = MaterialTheme.typography.labelLarge
+        )
+        if (caption != null) {
+            Text(caption, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (status != null && status.recipients.size > 1 && status.failureReason != null) {
+            Text(status.failureReason, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (timestamp > 0) {
+            val time = DateUtils.formatDateTime(context, timestamp, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+            Text(time, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CoordinateEditor(
+    latitude: String,
+    longitude: String,
+    onLatitudeChange: (String) -> Unit,
+    onLongitudeChange: (String) -> Unit,
+    onApply: () -> Boolean
+) {
+    val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val shape = RoundedCornerShape(14.dp)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surface.copy(alpha = 0.72f),
+        unfocusedContainerColor = colors.surface.copy(alpha = 0.48f),
+        unfocusedBorderColor = colors.outline.copy(alpha = 0.6f)
+    )
+    val apply = { if (onApply()) focusManager.clearFocus() }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = colors.surfaceContainerHigh.copy(alpha = 0.52f),
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.2f))
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Manual coordinates", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+            Text("Enter latitude and longitude in decimal degrees.", style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = latitude,
+                    onValueChange = onLatitudeChange,
+                    label = { Text("Latitude") },
+                    placeholder = { Text("12.42690") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    singleLine = true,
+                    shape = shape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = longitude,
+                    onValueChange = onLongitudeChange,
+                    label = { Text("Longitude") },
+                    placeholder = { Text("75.73990") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { apply() }),
+                    singleLine = true,
+                    shape = shape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            GlassButton(onClick = apply, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.PinDrop, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Apply coordinates")
+            }
+        }
     }
 }
 

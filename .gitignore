@@ -20,3 +20,9 @@ local.properties
 *.key
 .env
 .env.*
+GeoNames-*.sqlite
+allCountries.zip
+IN.zip
+cities500.zip
+hs_err_pid*.log
+replay_pid*.log

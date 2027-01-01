@@ -29,9 +29,11 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -58,6 +60,11 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
     private val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
     private val geocoder = Geocoder(context, Locale.getDefault())
     private val prefs = SecurePreferences.get(context)
+    private val offlinePlaces = OfflinePlaces(context)
+    internal var offlinePlacesInstalled by mutableStateOf(offlinePlaces.installed)
+        private set
+    internal var importingOfflinePlaces by mutableStateOf(false)
+        private set
 
     var phoneNumber by mutableStateOf(prefs.getString("last_phone", "") ?: "")
     var contactName by mutableStateOf(prefs.getString("last_contact", "") ?: "")
@@ -85,7 +92,9 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
     var includeBattery by mutableStateOf(prefs.getBoolean("include_battery", true))
     var includeMapsLink by mutableStateOf(prefs.getBoolean("include_maps_link", true))
     var isGeofenceActive by mutableStateOf(prefs.getBoolean("is_active", false))
-    var notifyIfAlreadyThere by mutableStateOf(prefs.getBoolean("notify_already_there", false))
+    internal var arrivalSmsStatus by mutableStateOf(ArrivalSmsStatus.load(prefs))
+        private set
+    internal val legacyArrivalSmsTime = prefs.getLong(ArrivalSmsStatus.LEGACY_TIME_KEY, 0L)
 
     var isLocating by mutableStateOf(false)
     var isOpeningDirections by mutableStateOf(false)
@@ -191,6 +200,9 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         if (key == "is_active") {
             isGeofenceActive = prefs.getBoolean("is_active", false)
         }
+        if (key == ArrivalSmsStatus.KEY) {
+            arrivalSmsStatus = ArrivalSmsStatus.load(prefs)
+        }
     }
 
     init {
@@ -265,8 +277,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                     message = message,
                     includeTime = includeTime,
                     includeBattery = includeBattery,
-                    includeMapsLink = includeMapsLink,
-                    notifyIfAlreadyThere = notifyIfAlreadyThere
+                    includeMapsLink = includeMapsLink
                 )
             }
         }
@@ -492,16 +503,13 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
 
             "set_radius" -> {
                 val meters = args.optInt("meters", 350).coerceIn(50, 10000)
-                val hasNotify = args.has("notify_if_already_inside")
-                val notifyFlag = args.optBoolean("notify_if_already_inside", notifyIfAlreadyThere)
                 withContext(Dispatchers.Main) {
                     updateRadius(meters.toString())
-                    if (hasNotify) updateNotifyIfAlreadyThere(notifyFlag)
                 }
                 JSONObject()
                     .put("status", "ok")
                     .put("radius_meters", meters)
-                    .put("notify_if_already_inside", notifyFlag)
+                    .put("notify_if_already_inside", true)
             }
 
             "start_monitoring" -> {
@@ -865,9 +873,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             is AssistantCommand.SetNotifyAlreadyThere -> {
-                updateNotifyIfAlreadyThere(command.enabled)
-                val stateText = if (command.enabled) "ON (sends immediately if already inside zone)" else "OFF (waits until you enter from outside)"
-                appendAssistantReply("Notify if already inside zone is now $stateText.", fromVoice)
+                appendAssistantReply("Arrival SMS is always enabled when monitoring starts inside the zone.", fromVoice)
             }
 
             is AssistantCommand.UseCurrentLocation -> {
@@ -973,7 +979,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                     append("Monitoring: ${if (isGeofenceActive) "ACTIVE" else "OFF"}\n")
                     append("Destination: ${destinationName.ifEmpty { "Not set" }}\n")
                     append("Straight-line distance: $distStr\n")
-                    append("Radius: ${radius}m • Already-inside notify: ${if (notifyIfAlreadyThere) "ON" else "OFF"}\n")
+                    append("Radius: ${radius}m\n")
                     append("GPS accuracy: $accStr\n")
                     append("Contact: ${getCombinedPhoneString().ifEmpty { "Not set" }}")
                     if (issues.isNotEmpty()) {
@@ -1322,8 +1328,13 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun resolvePlacesForAssistant(query: String): List<PlaceResult> {
+        val directory = TownshipPlaces.search(query)
+        if (directory.isNotEmpty() && TownshipPlaces.isTownshipQuery(query)) {
+            return (findSavedPlaces(query) + directory)
+                .distinctBy { it.latitude to it.longitude }.take(5)
+        }
         val remembered = exactRecent(query)
-        if (remembered.isNotEmpty() && findSavedPlaces(query).isEmpty()) return remembered
+        if (remembered.isNotEmpty() && findSavedPlaces(query).isEmpty() && directory.isEmpty()) return remembered
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
             val biasLoc = getBiasLocation()
             val biasLat = biasLoc?.latitude
@@ -1334,7 +1345,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 val rev = reverseGeocodeNameAndAddress(parsedPin.latitude, parsedPin.longitude)
                 return@withContext listOf(
                     parsedPin.copy(
-                        name = rev?.first ?: parsedPin.name,
+                        name = if (LocationHelper.needsPinName(parsedPin.name)) rev?.first ?: parsedPin.name else parsedPin.name,
                         address = rev?.second ?: parsedPin.address,
                         distanceMetersFromUser = biasLat?.let { bLat ->
                             biasLon?.let { bLon ->
@@ -1352,7 +1363,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 .ifEmpty { PlaceNames.words(normalizedQuery) }
 
             val online = searchOnlinePlaces(normalizedQuery, biasLat, biasLon, limit = 5)
-            val combined = PlaceNames.rank(normalizedQuery, matchingSaved + online)
+            val combined = PlaceNames.rank(normalizedQuery, matchingSaved + directory + online)
             val deduped = mutableListOf<PlaceResult>()
             for (item in combined) {
                 val dup = deduped.any { !item.isSavedPlace && LocationHelper.distanceMeters(it.latitude, it.longitude, item.latitude, item.longitude) < 40f }
@@ -1362,7 +1373,8 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                     } else null
                     val hay = placeSearchText(item)
                     val missing = tokens.isNotEmpty() && tokens.any { !hay.contains(it) }
-                    deduped.add(item.copy(distanceMetersFromUser = dist, isApproximateArea = item.isApproximateArea || (!item.isSavedPlace && missing)))
+                    deduped.add(item.copy(distanceMetersFromUser = dist, isApproximateArea = item.isApproximateArea ||
+                        (!item.isSavedPlace && item !in directory && missing)))
                 }
             }
             deduped.take(5)
@@ -1670,11 +1682,6 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun updateNotifyIfAlreadyThere(value: Boolean) {
-        notifyIfAlreadyThere = value
-        prefs.edit().putBoolean("notify_already_there", value).apply()
-    }
-
     fun onMessageChanged(newMessage: String) {
         message = newMessage
         prefs.edit().putString("last_message", newMessage).apply()
@@ -1727,8 +1734,42 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    suspend fun searchPlacesForMapPicker(query: String): List<PlaceResult> {
-        return resolvePlacesForAssistant(query)
+    internal suspend fun searchPlacesForMapPicker(query: String, offlineOnly: Boolean): List<PlaceResult> {
+        if (!offlineOnly || LocationHelper.isCoordinateOrMapsInput(query)) return resolvePlacesForAssistant(query)
+        val local = findSavedPlaces(query) + TownshipPlaces.search(query)
+        return withContext(Dispatchers.IO) {
+            (local + offlinePlaces.search(query)).distinctBy { it.latitude to it.longitude }.take(20)
+        }
+    }
+
+    internal fun importOfflinePlaces(uri: Uri) {
+        if (importingOfflinePlaces) return
+        importingOfflinePlaces = true
+        viewModelScope.launch {
+            try {
+                offlinePlaces.install(uri)
+                offlinePlacesInstalled = true
+                Toast.makeText(context, "Offline places imported.", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(context, "Could not import this offline places index.", Toast.LENGTH_LONG).show()
+            } finally {
+                importingOfflinePlaces = false
+            }
+        }
+    }
+
+    internal suspend fun previewMapRoute(lat: Double, lon: Double, mode: RouteMode): RoutePreview {
+        if (!LocationHelper.isValidLatLon(lat, lon)) return RoutePreview.Unavailable("Choose a destination pin first.")
+        val fix = getRecentUsableLastLocation(maxAgeMillis = 45_000L, maxAccuracyMeters = 150f)
+            ?: acquireHighAccuracyLocation(maxWaitMs = 4_000L, targetAccuracyMeters = 40f, maxAcceptableAccuracyMeters = 150f)
+            ?: return RoutePreview.Unavailable("Couldn’t get your current location. Check location permission and try again.")
+        return OpenMapServices.previewRoute(
+            origin = MapPoint(fix.latitude, fix.longitude),
+            destination = MapPoint(lat, lon),
+            mode = mode
+        )
     }
 
     fun confirmMapPin(lat: Double, lon: Double, name: String, address: String) {
@@ -1778,6 +1819,15 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         val label = Uri.encode(destinationName.ifEmpty { "Destination" })
         val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon($label)")
         launchMaps(context, uri, Uri.parse("https://maps.google.com/?q=$lat,$lon"))
+    }
+
+    fun searchInGoogleMaps(context: Context, query: String) {
+        val encoded = Uri.encode(query.trim())
+        launchMaps(
+            context,
+            Uri.parse("geo:0,0?q=$encoded"),
+            Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")
+        )
     }
 
     fun openDirections(context: Context) {
@@ -1911,38 +1961,38 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    fun searchLocation(query: String) {
+    fun searchLocation(query: String, submit: Boolean = false) {
         searchQuery = query
         searchJob?.cancel()
 
         val trimmedQuery = query.trim()
-        val looksLikeCoordsOrUrl = LocationHelper.extractDirectLatLon(trimmedQuery) != null ||
-                trimmedQuery.contains("maps.", ignoreCase = true) ||
-                trimmedQuery.contains("goo.gl", ignoreCase = true) ||
-                trimmedQuery.startsWith("geo:", ignoreCase = true)
+        val looksLikeCoordsOrUrl = LocationHelper.isCoordinateOrMapsInput(trimmedQuery)
 
         // Show direct coordinate / full URL pins immediately, without waiting for the async path.
         if (looksLikeCoordsOrUrl) {
             val directPin = LocationHelper.parseCoordinatesOrMapsLink(trimmedQuery, resolveShortLinks = false)
             if (directPin != null) {
                 searchResults = listOf(directPin)
+                isSearching = false
                 return
             }
         }
 
+        val directory = if (looksLikeCoordsOrUrl) emptyList() else TownshipPlaces.search(trimmedQuery)
         val local = if (trimmedQuery.isBlank() || looksLikeCoordsOrUrl) emptyList()
-            else (findSavedPlaces(trimmedQuery) + matchingRecent(trimmedQuery))
+            else (findSavedPlaces(trimmedQuery) + directory + matchingRecent(trimmedQuery))
                 .distinctBy { it.latitude to it.longitude }.take(8)
         searchResults = local
-        if (trimmedQuery.length < 2 && !looksLikeCoordsOrUrl) {
+        if ((trimmedQuery.length < 2 && !looksLikeCoordsOrUrl) ||
+            (directory.isNotEmpty() && TownshipPlaces.isTownshipQuery(trimmedQuery))) {
             isSearching = false
             return
         }
 
+        isSearching = true
         searchJob = viewModelScope.launch {
-            isSearching = true
             try {
-                if (!looksLikeCoordsOrUrl) {
+                if (!looksLikeCoordsOrUrl && !submit) {
                     delay(250L)
                 }
 
@@ -1950,11 +2000,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 val biasLat = biasLoc?.latitude
                 val biasLon = biasLoc?.longitude
 
-                if (LocationHelper.extractDirectLatLon(trimmedQuery) != null ||
-                    trimmedQuery.contains("maps.", ignoreCase = true) ||
-                    trimmedQuery.contains("goo.gl", ignoreCase = true) ||
-                    trimmedQuery.startsWith("geo:", ignoreCase = true)
-                ) {
+                if (looksLikeCoordsOrUrl) {
                     val resolvedPin = withContext(Dispatchers.IO) {
                         val parsedPin = LocationHelper.parseCoordinatesOrMapsLink(trimmedQuery, resolveShortLinks = true)
                         if (parsedPin != null) {
@@ -1985,7 +2031,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 val matchingSaved = local
 
                 val ranked = withContext(Dispatchers.IO) {
-                    val online = searchOnlinePlaces(normalizedQuery, biasLat, biasLon, limit = 6)
+                    val online = searchOnlinePlaces(normalizedQuery, biasLat, biasLon, limit = 6, explicitSearch = submit)
                     val combined = PlaceNames.rank(normalizedQuery, matchingSaved + online)
                     val deduped = mutableListOf<PlaceResult>()
                     for (item in combined) {
@@ -2004,7 +2050,8 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                             deduped.add(
                                 item.copy(
                                     distanceMetersFromUser = dist,
-                                    isApproximateArea = item.isApproximateArea || (!item.isSavedPlace && missingTokens)
+                                    isApproximateArea = item.isApproximateArea ||
+                                        (!item.isSavedPlace && item !in directory && missingTokens)
                                 )
                             )
                         }
@@ -2015,13 +2062,15 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 if (searchQuery.trim() == trimmedQuery) {
                     searchResults = ranked
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("ArriveSafeVM", "Search failed: ${e.message}")
                 if (searchQuery.trim() == trimmedQuery) {
                     searchResults = emptyList()
                 }
             } finally {
-                isSearching = false
+                if (isActive) isSearching = false
             }
         }
     }
@@ -2050,12 +2099,18 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         query: String,
         biasLat: Double?,
         biasLon: Double?,
-        limit: Int
+        limit: Int,
+        explicitSearch: Boolean = true
     ): List<PlaceResult> = kotlinx.coroutines.coroutineScope {
         suspend fun searchProviders(text: String): List<PlaceResult> {
-            val nominatim = async { LocationHelper.searchNominatim(text, biasLat, biasLon, limit) }
+            // Public OpenStreetMap geocoders are used only for submitted searches, never per keystroke.
+            val photon = if (explicitSearch) async { OpenMapServices.searchPhoton(text, biasLat, biasLon, limit) } else null
             val android = queryAndroidGeocoder(text, biasLat, biasLon)
-            return (nominatim.await() + android).map { place ->
+            val combined = photon?.await().orEmpty() + android
+            val places = if (combined.isEmpty() && explicitSearch) {
+                LocationHelper.searchNominatim(text, biasLat, biasLon, limit)
+            } else combined
+            return places.map { place ->
                 place.copy(name = LocationHelper.buildingLabel(place.latitude, place.longitude, place.name, place.address))
             }
         }
@@ -2111,19 +2166,18 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun applyManualCoordinates(latInput: String, lonInput: String, customName: String = "") {
+    fun applyManualCoordinates(latInput: String, lonInput: String): Boolean {
         val lat = latInput.trim().toDoubleOrNull()
         val lon = lonInput.trim().toDoubleOrNull()
         if (lat == null || lon == null || !LocationHelper.isValidLatLon(lat, lon)) {
             Toast.makeText(context, "Enter valid latitude (-90..90) and longitude (-180..180)", Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
         staleDestinationNotice = null
         viewModelScope.launch(Dispatchers.IO) {
             val rev = reverseGeocodeNameAndAddress(lat, lon)
-            val name = customName.trim().ifEmpty {
-                rev?.first ?: "Pinned Location (${LocationHelper.formatCoord(lat)}, ${LocationHelper.formatCoord(lon)})"
-            }
+            val name = rev?.first
+                ?: "Pinned Location (${LocationHelper.formatCoord(lat)}, ${LocationHelper.formatCoord(lon)})"
             val addr = rev?.second ?: "GPS: ${LocationHelper.formatCoord(lat)}, ${LocationHelper.formatCoord(lon)}"
             launch(Dispatchers.Main) {
                 destinationAccuracyMeters = null
@@ -2131,6 +2185,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
                 Toast.makeText(context, "Exact coordinates applied!", Toast.LENGTH_SHORT).show()
             }
         }
+        return true
     }
 
     fun onPhoneNumberChanged(number: String) {
@@ -2341,48 +2396,78 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             address.locality, address.adminArea, address.countryName, campus)
     }
 
+    private fun androidLandmarkName(address: Address): String? {
+        val streetWithNumber = listOfNotNull(address.subThoroughfare, address.thoroughfare).joinToString(" ")
+        val houseNumber = address.subThoroughfare
+        val addressParts = listOfNotNull(
+            address.thoroughfare, address.subThoroughfare, streetWithNumber, address.locality,
+            address.subLocality, address.subAdminArea, address.adminArea, address.countryName
+        ).map(PlaceNames::words)
+        return listOfNotNull(address.premises, address.featureName).firstOrNull { candidate ->
+            candidate.length > 3 && candidate.any(Char::isLetter) && !isPlusCode(candidate) &&
+                (houseNumber.isNullOrBlank() || !candidate.startsWith("$houseNumber ")) &&
+                !candidate.endsWith(" township", ignoreCase = true) && PlaceNames.words(candidate) !in addressParts
+        }
+    }
+
     private suspend fun reverseGeocodeNameAndAddress(lat: Double, lon: Double): Pair<String, String>? {
+        TownshipPlaces.nameAtPin(lat, lon)?.let { return it.name to it.address }
+        val photon = OpenMapServices.reversePhoton(lat, lon)
+        if (photon != null && photon.distanceMeters <= 30f) {
+            // When available, use the short name of the same mapped venue, never a nearby feature.
+            val detailed = if (photon.kind == PinLabelKind.Landmark && photon.featureId != null &&
+                photon.name.substringBefore(',').length > 42
+            ) LocationHelper.reverseGeocodeNominatim(lat, lon)?.takeIf { it.featureId == photon.featureId }
+            else null
+            val result = detailed ?: photon
+            return LocationHelper.buildingLabel(lat, lon, result.name, result.address) to result.address
+        }
         val androidResult = kotlinx.coroutines.withTimeoutOrNull(2000L) {
             try {
                 @Suppress("DEPRECATION")
                 val addresses = geocoder.getFromLocation(lat, lon, 5).orEmpty()
-                // Prefer a block/building within 75 m of the target.
-                val block = addresses.firstOrNull { address ->
-                    address.featureName?.let { LocationHelper.isNamedBlock(it) } == true &&
-                        address.hasLatitude() && address.hasLongitude() &&
-                        LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude) <= 75f
-                }
+                val nearbyAddresses = addresses.mapNotNull { address ->
+                    if (!address.hasLatitude() || !address.hasLongitude()) return@mapNotNull null
+                    val distance = LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude)
+                    if (distance <= 2_000f) address to distance else null
+                }.sortedBy { it.second }
+                val block = nearbyAddresses.firstOrNull { (address, distance) ->
+                    distance <= 75f && address.featureName?.let(LocationHelper::isNamedBlock) == true
+                }?.first
                 if (block != null) {
-                    return@withTimeoutOrNull Triple(androidPlaceLabel(block), block.getAddressLine(0).orEmpty(), true)
+                    return@withTimeoutOrNull PinLabel(
+                        androidPlaceLabel(block), block.getAddressLine(0).orEmpty(), PinLabelKind.Landmark
+                    )
                 }
-                // Otherwise pick the closest address within 2 km of the target.
-                val maxDistanceMeters = 2_000f
-                val best = addresses
-                    .filter { address ->
-                        address.hasLatitude() && address.hasLongitude() &&
-                        LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude) <= maxDistanceMeters
+                val landmark = nearbyAddresses.firstNotNullOfOrNull { (address, distance) ->
+                    if (distance > 75f) null else androidLandmarkName(address)?.let { name ->
+                        PinLabel(
+                            PlaceNames.label(name, address.locality, address.adminArea, address.countryName),
+                            address.getAddressLine(0).orEmpty(),
+                            PinLabelKind.Landmark
+                        )
                     }
-                    .minByOrNull { address ->
-                        LocationHelper.distanceMeters(lat, lon, address.latitude, address.longitude)
-                    }
-                best?.let { address ->
-                    val name = androidPlaceLabel(address)
-                    val feature = address.featureName.orEmpty()
-                    val isSpecific = !address.thoroughfare.isNullOrBlank() ||
-                        (feature.isNotBlank() && !isPlusCode(feature) && !feature.endsWith(" township", ignoreCase = true) &&
-                            feature != address.locality &&
-                            feature != address.subLocality && feature != address.subAdminArea &&
-                            feature != address.adminArea && feature != address.countryName &&
-                            name.startsWith(feature, ignoreCase = true))
-                    Triple(name, address.getAddressLine(0).orEmpty(), isSpecific)
+                }
+                landmark ?: nearbyAddresses.firstOrNull()?.first?.let { address ->
+                    val kind = if (address.thoroughfare.isNullOrBlank()) PinLabelKind.Area else PinLabelKind.Address
+                    val name = if (kind == PinLabelKind.Address) {
+                        PlaceNames.label(address.thoroughfare, address.locality, address.adminArea, address.countryName)
+                    } else androidPlaceLabel(address)
+                    PinLabel(name, address.getAddressLine(0).orEmpty(), kind)
                 }
             } catch (_: Exception) { null }
-        }
-        val fallback = androidResult?.takeIf { it.first.isNotBlank() && it.first != "Destination" }
-        val result = if (fallback?.third == true) fallback.first to fallback.second
-        else LocationHelper.reverseGeocodeNominatim(lat, lon, requireStreetOrBuilding = fallback != null)
-            ?: return null
-        return LocationHelper.buildingLabel(lat, lon, result.first, result.second) to result.second
+        }?.takeIf { it.name.isNotBlank() && it.name != "Destination" }
+        val osmResult = photon ?: LocationHelper.reverseGeocodeNominatim(lat, lon)
+        val result = when {
+            osmResult?.kind == PinLabelKind.Landmark && osmResult.distanceMeters <= 30f -> osmResult
+            osmResult?.kind == PinLabelKind.Address && osmResult.distanceMeters <= 15f -> osmResult
+            androidResult?.kind == PinLabelKind.Landmark -> androidResult
+            osmResult?.kind == PinLabelKind.Landmark -> osmResult
+            androidResult?.kind == PinLabelKind.Address -> androidResult
+            androidResult == null || osmResult?.kind == PinLabelKind.Address -> osmResult
+            else -> null
+        } ?: return null
+        return LocationHelper.buildingLabel(lat, lon, result.name, result.address) to result.address
     }
 
     fun findSavedPlaceNearPin(lat: Double, lon: Double): PlaceResult? =
@@ -2465,7 +2550,6 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             .putBoolean("was_outside", false)
             .putBoolean("trip_sms_sent", false)
             .putBoolean("is_active", true)
-            .putBoolean("notify_already_there", notifyIfAlreadyThere)
             .apply()
 
         val destLabel = destinationName.ifEmpty { "Destination" }
@@ -2479,7 +2563,6 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             includeTime = includeTime,
             includeBattery = includeBattery,
             includeMapsLink = includeMapsLink,
-            triggerImmediately = notifyIfAlreadyThere,
             destName = destLabel
         )
         ArrivalService.start(
@@ -2492,8 +2575,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             message = message,
             includeTime = includeTime,
             includeBattery = includeBattery,
-            includeMapsLink = includeMapsLink,
-            notifyIfAlreadyThere = notifyIfAlreadyThere
+            includeMapsLink = includeMapsLink
         )
         isGeofenceActive = true
         Toast.makeText(context, "Monitoring started for: $destLabel", Toast.LENGTH_SHORT).show()

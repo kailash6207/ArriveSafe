@@ -9,6 +9,19 @@ plugins {
 
 val liveBackendUrl = providers.gradleProperty("arriveSafeBackendUrl").orElse("")
 val liveBackendPins = providers.gradleProperty("arriveSafeBackendPins").orElse("")
+val photonUrl = providers.gradleProperty("arriveSafePhotonUrl").orElse("").get().trimEnd('/')
+val routingUrl = providers.gradleProperty("arriveSafeRoutingUrl").orElse("").get().trimEnd('/')
+
+fun validateMapOrigin(value: String, property: String) {
+    if (value.isEmpty()) return
+    val uri = URI(value)
+    require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+        uri.rawPath.isEmpty() && uri.query == null && uri.fragment == null
+    ) { "$property must be an HTTPS origin without credentials, path, query, or fragment." }
+}
+
+validateMapOrigin(photonUrl, "arriveSafePhotonUrl")
+validateMapOrigin(routingUrl, "arriveSafeRoutingUrl")
 
 android {
     namespace = "com.example.myapplication"
@@ -38,11 +51,17 @@ android {
         })) { "arriveSafeBackendPins requires an HTTPS backend and at least two distinct SHA-256 SPKI pins." }
         buildConfigField("String", "LIVE_BACKEND_URL", "\"${backendUrl.trimEnd('/')}\"")
         buildConfigField("String", "LIVE_BACKEND_PINS", "\"$pins\"")
+        buildConfigField("String", "PHOTON_URL", "\"$photonUrl\"")
+        buildConfigField("String", "ROUTING_URL", "\"$routingUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "PHOTON_URL", "\"${photonUrl.ifEmpty { "https://photon.komoot.io" }}\"")
+            buildConfigField("String", "ROUTING_URL", "\"${routingUrl.ifEmpty { "https://routing.openstreetmap.de" }}\"")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

@@ -5,24 +5,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+internal enum class Appearance(val label: String) {
+    Light("Light"),
+    Dark("Dark"),
+    System("Follow system")
+}
+
+internal val LocalDarkTheme = staticCompositionLocalOf { true }
+
 private val DarkColorScheme = darkColorScheme(
-    primary = SkyBlue,
-    onPrimary = Color(0xFF003062),
-    primaryContainer = Color(0xFF133F7B),
-    onPrimaryContainer = Color(0xFFD8E7FF),
-    secondary = SoftMint,
-    onSecondary = Color(0xFF10392F),
-    secondaryContainer = Color(0xFF214D43),
-    onSecondaryContainer = Color(0xFFC6F3E7),
+    primary = Color(0xFF82EDFF),
+    onPrimary = Color(0xFF002D36),
+    primaryContainer = Color(0xFF14394C),
+    onPrimaryContainer = Color(0xFFCEF6FF),
+    secondary = Color(0xFFB2C8FF),
+    onSecondary = Color(0xFF162F60),
+    secondaryContainer = Color(0xFF253851),
+    onSecondaryContainer = Color(0xFFE0EBFF),
     tertiary = SoftLavender,
     onTertiary = Color(0xFF30265E),
-    tertiaryContainer = Color(0xFF42366F),
+    tertiaryContainer = Color(0xFF2A2348),
     onTertiaryContainer = Color(0xFFE8E1FF),
-    background = Color(0xFF101722),
-    onBackground = Color(0xFFE2E9F5),
-    surface = Color(0xFF101722),
+    background = Color(0xFF233353),
+    onBackground = Color(0xFFE8EDF9),
+    surface = Color(0xFF0F1727),
     onSurface = Color(0xFFE2E9F5),
     surfaceVariant = Color(0xFF26364A),
     onSurfaceVariant = Color(0xFFBECADD),
@@ -64,9 +74,11 @@ fun MyApplicationTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

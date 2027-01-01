@@ -25,6 +25,29 @@ class PlaceNamesTest {
         assertEquals(listOf("東京", "தமிழ்", "1"), PlaceNames.words("東京, தமிழ் 1"))
     }
 
+    @Test fun reverseLookupNamesCloseVenueAndKeepsStreetAsAddress() {
+        val theater = JSONObject(
+            """
+            {
+              "category":"amenity","type":"theatre","place_rank":30,
+              "name":"Joan W. and Irving B. Harris Theater for Music and Dance",
+              "display_name":"Joan W. and Irving B. Harris Theater for Music and Dance, 205, East Randolph Street, Chicago, United States",
+              "namedetails":{"short_name":"Harris Theater"},
+              "address":{"road":"East Randolph Street","city":"Chicago","country":"United States"}
+            }
+            """.trimIndent()
+        )
+        val nearby = PlaceNames.reverseOsmLabel(theater, 3f)
+        assertEquals(PinLabelKind.Landmark, nearby?.kind)
+        assertEquals("Harris Theater, Chicago, United States", nearby?.name)
+        assertTrue(nearby?.address?.startsWith("205, East Randolph Street") == true)
+
+        val fartherAway = PlaceNames.reverseOsmLabel(theater, 95f)
+        assertEquals(PinLabelKind.Address, fartherAway?.kind)
+        assertEquals("East Randolph Street, Chicago, United States", fartherAway?.name)
+        assertNull(PlaceNames.reverseOsmLabel(theater, 300f))
+    }
+
     @Test fun memoryRetainsDistinctPlacesAndAreaWarnings() {
         val paris = PlaceResult("Paris", "France", 48.85, 2.35, isApproximateArea = true, suggestedRadiusMeters = 850)
         val other = PlaceResult("Paris", "Texas", 33.66, -95.55)

@@ -59,7 +59,6 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         )
         val destName = intent.getStringExtra("dest_name")
             ?: prefs.getString("last_dest_name", "Destination") ?: "Destination"
-        val notifyAlreadyThere = prefs.getBoolean("notify_already_there", false)
 
         val actualLocation = geofencingEvent.triggeringLocation
         val hasTrustedTriggerFix = actualLocation != null &&
@@ -79,13 +78,12 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 baseMessage = message,
                 includeTime = includeTime,
                 includeBattery = includeBattery,
-                includeMapsLink = includeMapsLink,
-                notifyAlreadyThere = notifyAlreadyThere
+                includeMapsLink = includeMapsLink
             )
             if (!handled) {
                 startPrecisionService(
                     context, destLat, destLon, targetRadius, destName,
-                    phoneNumber, message, includeTime, includeBattery, includeMapsLink, notifyAlreadyThere
+                    phoneNumber, message, includeTime, includeBattery, includeMapsLink
                 )
             }
             return
@@ -140,15 +138,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                                 baseMessage = message,
                                 includeTime = includeTime,
                                 includeBattery = includeBattery,
-                                includeMapsLink = includeMapsLink,
-                                notifyAlreadyThere = prefs.getBoolean("notify_already_there", false)
+                                includeMapsLink = includeMapsLink
                             )
                         } else false
 
                         if (!confirmed) {
                             startPrecisionService(
                                 context, destLat, destLon, targetRadius, destName,
-                                phoneNumber, message, includeTime, includeBattery, includeMapsLink, notifyAlreadyThere
+                                phoneNumber, message, includeTime, includeBattery, includeMapsLink
                             )
                         }
                         finishAsync()
@@ -156,14 +153,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                     .addOnFailureListener {
                         startPrecisionService(
                             context, destLat, destLon, targetRadius, destName,
-                            phoneNumber, message, includeTime, includeBattery, includeMapsLink, notifyAlreadyThere
+                            phoneNumber, message, includeTime, includeBattery, includeMapsLink
                         )
                         finishAsync()
                     }
             } catch (_: Exception) {
                 startPrecisionService(
                     context, destLat, destLon, targetRadius, destName,
-                    phoneNumber, message, includeTime, includeBattery, includeMapsLink, notifyAlreadyThere
+                    phoneNumber, message, includeTime, includeBattery, includeMapsLink
                 )
                 finishAsync()
             }
@@ -181,8 +178,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         message: String,
         includeTime: Boolean,
         includeBattery: Boolean,
-        includeMapsLink: Boolean,
-        notifyAlreadyThere: Boolean
+        includeMapsLink: Boolean
     ) {
         try {
             ArrivalService.start(
@@ -195,8 +191,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 message = message,
                 includeTime = includeTime,
                 includeBattery = includeBattery,
-                includeMapsLink = includeMapsLink,
-                notifyIfAlreadyThere = notifyAlreadyThere
+                includeMapsLink = includeMapsLink
             )
         } catch (_: Exception) {}
     }
@@ -213,8 +208,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         baseMessage: String,
         includeTime: Boolean,
         includeBattery: Boolean,
-        includeMapsLink: Boolean,
-        notifyAlreadyThere: Boolean
+        includeMapsLink: Boolean
     ): Boolean {
         if (!prefs.getBoolean("is_active", false) || prefs.getBoolean("trip_sms_sent", false)) return true
         val previousWasOutside = prefs.getBoolean("was_outside", false)
@@ -228,7 +222,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             locationAccuracyMeters = accuracy,
             targetRadius = targetRadius,
             previousWasOutside = previousWasOutside,
-            notifyIfAlreadyThere = notifyAlreadyThere
+            notifyIfAlreadyThere = true
         )
 
         if (eval.wasOutside != previousWasOutside) {
@@ -330,9 +324,9 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
 
             val notification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("ArriveSafe: Arrival SMS Sent!")
+                .setContentTitle("ArriveSafe: Arrival SMS Queued")
                 .setContentText("Arrival SMS queued for $phoneNumber.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("Sent to $phoneNumber:\n$message"))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Queued for $phoneNumber:\n$message"))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)

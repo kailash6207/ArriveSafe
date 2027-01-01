@@ -14,13 +14,11 @@ object TripTrackerState {
         liveDistanceMeters = null
         liveSpeedKmh = null
         liveAccuracyMeters = null
-        waitingToLeaveZone = false
     }
     var liveDistanceMeters by mutableStateOf<Float?>(null)
     var liveSpeedKmh by mutableStateOf<Float?>(null)
     var liveAccuracyMeters by mutableStateOf<Float?>(null)
     var initialDistanceMeters by mutableStateOf<Float?>(null)
-    var waitingToLeaveZone by mutableStateOf(false)
 
     fun reset() {
         handler.removeCallbacks(expireLocation)
@@ -33,7 +31,6 @@ object TripTrackerState {
         distanceMeters: Float,
         speedMetersPerSec: Float,
         accuracyMeters: Float?,
-        waitingToArm: Boolean,
         fixElapsedMillis: Long
     ) {
         if (fixElapsedMillis <= latestFixElapsedMillis) return
@@ -48,7 +45,6 @@ object TripTrackerState {
         liveDistanceMeters = distanceMeters
         liveSpeedKmh = if (speedMetersPerSec > 0.5f) speedMetersPerSec * 3.6f else 0f
         liveAccuracyMeters = accuracyMeters
-        waitingToLeaveZone = waitingToArm
     }
 
     fun getProgressFraction(radius: Float): Float {

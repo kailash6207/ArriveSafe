@@ -149,22 +149,20 @@ class ArrivalWatchdogReceiver : BroadcastReceiver() {
         val prefs = SecurePreferences.get(context)
         if (!prefs.getBoolean("is_active", false) || prefs.getBoolean("trip_sms_sent", false)) return
         val previousWasOutside = prefs.getBoolean("was_outside", false)
-        val notifyAlreadyThere = prefs.getBoolean("notify_already_there", false)
 
         val eval = ArrivalEvaluator.evaluate(
             distanceMeters = distanceMeters,
             locationAccuracyMeters = accuracy,
             targetRadius = radius,
             previousWasOutside = previousWasOutside,
-            notifyIfAlreadyThere = notifyAlreadyThere
+            notifyIfAlreadyThere = true
         )
 
         if (eval.wasOutside != previousWasOutside) {
             prefs.edit().putBoolean("was_outside", eval.wasOutside).apply()
         }
 
-        val waitingToArm = eval.isWithinArrivalZone && !eval.wasOutside && !notifyAlreadyThere
-        TripTrackerState.update(distanceMeters, speed, accuracy, waitingToArm, LocationHelper.fixElapsedMillis(location))
+        TripTrackerState.update(distanceMeters, speed, accuracy, LocationHelper.fixElapsedMillis(location))
 
         Log.d(
             "ArrivalWatchdog",
@@ -199,8 +197,7 @@ class ArrivalWatchdogReceiver : BroadcastReceiver() {
                     message = baseMessage,
                     includeTime = includeTime,
                     includeBattery = includeBattery,
-                    includeMapsLink = includeMapsLink,
-                    notifyIfAlreadyThere = notifyAlreadyThere
+                    includeMapsLink = includeMapsLink
                 )
             } catch (_: Exception) {}
             scheduleNext(context, distanceMeters)
@@ -294,9 +291,9 @@ class ArrivalWatchdogReceiver : BroadcastReceiver() {
 
             val notification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("ArriveSafe: Arrival SMS Sent!")
+                .setContentTitle("ArriveSafe: Arrival SMS Queued")
                 .setContentText("Arrival SMS queued for $phoneNumber.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("Sent to $phoneNumber:\n$message"))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Queued for $phoneNumber:\n$message"))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)

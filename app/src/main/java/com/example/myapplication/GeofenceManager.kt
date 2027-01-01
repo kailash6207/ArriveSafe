@@ -53,7 +53,6 @@ class GeofenceManager(private val context: Context) {
         includeTime: Boolean,
         includeBattery: Boolean = true,
         includeMapsLink: Boolean = true,
-        triggerImmediately: Boolean = true,
         destName: String = "Destination"
     ) {
         val pendingIntent = getGeofencePendingIntent(
@@ -81,14 +80,8 @@ class GeofenceManager(private val context: Context) {
                     .setNotificationResponsiveness(0)
                     .build()
 
-                val initialTrigger = if (triggerImmediately) {
-                    GeofencingRequest.INITIAL_TRIGGER_ENTER
-                } else {
-                    0
-                }
-
                 val geofencingRequest = GeofencingRequest.Builder()
-                    .setInitialTrigger(initialTrigger)
+                    .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
                     .addGeofence(geofence)
                     .build()
 

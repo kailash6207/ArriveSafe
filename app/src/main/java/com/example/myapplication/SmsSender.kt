@@ -3,10 +3,12 @@ package com.example.myapplication
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.util.Log
+import java.util.UUID
 
 object SmsSender {
     fun defaultArrivalMessage(name: String): String =
@@ -58,49 +60,71 @@ object SmsSender {
         }
     }
 
-    private fun buildSentIntent(context: Context, phone: String, requestCode: Int): PendingIntent {
+    private fun buildSentIntent(
+        context: Context,
+        phone: String,
+        dispatchId: String,
+        partIndex: Int,
+        recipientIndex: Int?
+    ): PendingIntent {
         val intent = Intent(context, SmsStatusReceiver::class.java).apply {
+            data = Uri.parse("arrivesafe-sms:$dispatchId/${recipientIndex ?: "test"}/$partIndex")
             putExtra("phone", phone)
+            if (recipientIndex != null) {
+                putExtra("arrival_attempt", dispatchId)
+                putExtra("recipient_index", recipientIndex)
+                putExtra("part_index", partIndex)
+            }
         }
         return PendingIntent.getBroadcast(
             context,
-            requestCode,
+            0,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
-    /**
-     * Sends an SMS to the given recipient, handling multi-part messages
-     * and sanitizing any formatting (spaces, hyphens, parentheses).
-     */
-    fun sendSms(context: Context, phoneNumber: String, message: String): Boolean {
-        try {
-            val cleanPhone = phoneNumber.replace(Regex("[^0-9+]"), "")
-            if (cleanPhone.isEmpty()) {
-                Log.e("SmsSender", "Cannot send SMS: phone number is empty after sanitization")
-                return false
-            }
-            val finalMsg = message.trim().ifEmpty { "I've arrived safely!" }
-            val smsManager = getSmsManager(context)
-            val parts = smsManager.divideMessage(finalMsg)
-            val baseReqCode = cleanPhone.hashCode()
+    private data class PreparedSms(val phone: String, val parts: ArrayList<String>)
 
-            if (parts.size > 1) {
-                val sentIntents = ArrayList<PendingIntent>(parts.size)
-                for (i in parts.indices) {
-                    sentIntents.add(buildSentIntent(context, cleanPhone, baseReqCode + i))
-                }
-                smsManager.sendMultipartTextMessage(cleanPhone, null, parts, sentIntents, null)
+    private fun prepareSms(manager: SmsManager, phone: String, message: String): PreparedSms {
+        val cleanPhone = phone.replace(Regex("[^0-9+]"), "")
+        require(cleanPhone.isNotEmpty()) { "Empty SMS recipient" }
+        val parts = manager.divideMessage(message.trim().ifEmpty { "I've arrived safely!" })
+        require(parts.isNotEmpty()) { "Empty SMS message" }
+        return PreparedSms(cleanPhone, parts)
+    }
+
+    private fun queueSms(
+        context: Context,
+        manager: SmsManager,
+        sms: PreparedSms,
+        dispatchId: String,
+        recipientIndex: Int? = null
+    ) {
+        val sentIntents = ArrayList(sms.parts.indices.map { partIndex ->
+            buildSentIntent(context, sms.phone, dispatchId, partIndex, recipientIndex)
+        })
+        try {
+            if (sms.parts.size > 1) {
+                manager.sendMultipartTextMessage(sms.phone, null, sms.parts, sentIntents, null)
             } else {
-                val sentIntent = buildSentIntent(context, cleanPhone, baseReqCode)
-                smsManager.sendTextMessage(cleanPhone, null, finalMsg, sentIntent, null)
+                manager.sendTextMessage(sms.phone, null, sms.parts.single(), sentIntents.single(), null)
             }
-            Log.d("SmsSender", "SMS queued via SmsManager (${parts.size} part(s))")
-            return true
+        } catch (e: Exception) {
+            sentIntents.forEach { it.cancel() }
+            throw e
+        }
+        Log.d("SmsSender", "SMS queued via SmsManager (${sms.parts.size} part(s))")
+    }
+
+    fun sendSms(context: Context, phoneNumber: String, message: String): Boolean {
+        return try {
+            val manager = getSmsManager(context)
+            queueSms(context, manager, prepareSms(manager, phoneNumber, message), UUID.randomUUID().toString())
+            true
         } catch (e: Exception) {
             Log.e("SmsSender", "SMS send failed (${e.javaClass.simpleName})")
-            return false
+            false
         }
     }
 
@@ -127,23 +151,69 @@ object SmsSender {
             return false
         }
 
-        var anySuccess = false
-        for (recipient in recipients) {
-            if (sendSms(context, recipient, message)) {
-                anySuccess = true
+        val manager = runCatching { getSmsManager(context) }.getOrNull()
+        val messages = recipients.map { recipient ->
+            manager?.let { runCatching { prepareSms(it, recipient, message) }.getOrNull() }
+        }
+        val attemptId = UUID.randomUUID().toString()
+        val attemptTime = System.currentTimeMillis()
+        val parts = messages.map { sms ->
+            sms?.let { ArrivalSmsStatus.PENDING.toString().repeat(it.parts.size) } ?: ArrivalSmsStatus.FAILED.toString()
+        }.toMutableList()
+        val attempt = ArrivalSmsStatus(
+            attemptId = attemptId,
+            recipients = parts.toList(),
+            updatedAt = attemptTime,
+            failureReason = if (messages.any { it == null }) "The phone could not prepare the SMS." else null
+        )
+        attempt.putInto(prefs.edit()).apply()
+
+        var anyQueued = false
+        var failureReason = attempt.failureReason
+        messages.forEachIndexed { index, sms ->
+            if (sms != null && manager != null) {
+                try {
+                    queueSms(context, manager, sms, attemptId, index)
+                    anyQueued = true
+                } catch (e: Exception) {
+                    parts[index] = ArrivalSmsStatus.FAILED.toString()
+                    failureReason = failureReason ?: if (e is SecurityException) {
+                        "Check ArriveSafe’s SMS permission."
+                    } else {
+                        "The phone could not queue the SMS. Check the SIM and mobile service."
+                    }
+                    Log.e("SmsSender", "Arrival SMS could not be queued (${e.javaClass.simpleName})")
+                }
             }
         }
 
-        if (anySuccess) {
-            prefs.edit()
+        val editor = prefs.edit()
+        attempt.copy(recipients = parts, failureReason = failureReason).putInto(editor)
+        if (anyQueued) {
+            editor
                 .putBoolean("trip_sms_sent", true)
-                .putLong("last_arrival_sms_time", System.currentTimeMillis())
+                .putLong(ArrivalSmsStatus.LEGACY_TIME_KEY, attemptTime)
                 .putBoolean("is_active", false)
-                .apply()
-            ArrivalAlertHelper.triggerArrivalAlert(context)
-        } else {
+        }
+        editor.apply()
+        if (anyQueued) ArrivalAlertHelper.triggerArrivalAlert(context)
+        else {
             Log.e("SmsSender", "All SMS dispatch attempts failed; keeping trip active for retry")
         }
-        return anySuccess
+        return anyQueued
+    }
+
+    @Synchronized
+    fun recordArrivalSmsResult(context: Context, intent: Intent, failure: String?) {
+        val attemptId = intent.getStringExtra("arrival_attempt") ?: return
+        val prefs = SecurePreferences.get(context)
+        val status = ArrivalSmsStatus.load(prefs)?.takeIf { it.attemptId == attemptId } ?: return
+        val updated = status.recordPart(
+            recipientIndex = intent.getIntExtra("recipient_index", -1),
+            partIndex = intent.getIntExtra("part_index", -1),
+            failure = failure,
+            time = System.currentTimeMillis()
+        )
+        if (updated != status) updated.putInto(prefs.edit()).apply()
     }
 }
