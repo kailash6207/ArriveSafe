@@ -3,8 +3,8 @@ package com.example.myapplication
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
-import android.provider.ContactsContract
+import android.content.ActivityNotFoundException
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.speech.RecognizerIntent
 import android.text.format.DateUtils
 import android.widget.Toast
@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,41 +92,55 @@ internal fun ArriveSafeScreen(
         }
     }
 
-    var pickingContactSlot by remember { mutableStateOf(1) }
+    var pickingContactSlot by rememberSaveable { mutableStateOf(1) }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickContact()
-    ) { contactUri: Uri? ->
-        contactUri?.let { uri ->
-            val cursor = context.contentResolver.query(uri, null, null, null, null)
-            cursor?.use {
-                if (it.moveToFirst()) {
-                    val idIndex = it.getColumnIndex(ContactsContract.Contacts._ID)
-                    val nameIndex = it.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
-                    val contactId = it.getString(idIndex)
-                    val name = it.getString(nameIndex) ?: ""
-
-                    val phonesCursor = context.contentResolver.query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                        null,
-                        ContactsContract.CommonDataKinds.Phone.CONTACT_ID + " = " + contactId,
-                        null,
-                        null
-                    )
-                    phonesCursor?.use { pCursor ->
-                        if (pCursor.moveToFirst()) {
-                            val numberIndex = pCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                            val number = pCursor.getString(numberIndex)
-                            if (pickingContactSlot == 1) {
-                                viewModel.onContactSelected(name, number)
-                            } else {
-                                viewModel.onSecondaryContactSelected(name, number)
-                            }
-                        }
-                    }
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val selected = try {
+            result.data?.data?.let { uri ->
+                context.contentResolver.query(
+                    uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null
+                )?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val number = cursor.getString(cursor.getColumnIndexOrThrow(Phone.NUMBER))
+                    if (number.isNullOrBlank()) return@use null
+                    cursor.getString(cursor.getColumnIndexOrThrow(Phone.DISPLAY_NAME)).orEmpty() to number
                 }
             }
+        } catch (_: RuntimeException) {
+            null
         }
+        if (selected == null) {
+            Toast.makeText(context, "Couldn't read that number. Enter it manually.", Toast.LENGTH_SHORT).show()
+        } else if (pickingContactSlot == 1) {
+            viewModel.onContactSelected(selected.first, selected.second)
+        } else {
+            viewModel.onSecondaryContactSelected(selected.first, selected.second)
+        }
+    }
+
+    fun openPhonePicker() {
+        try {
+            contactPickerLauncher.launch(Intent(Intent.ACTION_PICK).setType(Phone.CONTENT_TYPE))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "Contact picker unavailable. Enter the number manually.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.updatePermissionStatus()
+        if (granted) openPhonePicker()
+        else Toast.makeText(context, "Contacts access denied. Enter the number manually.", Toast.LENGTH_SHORT).show()
+    }
+
+    fun pickContact(slot: Int) {
+        pickingContactSlot = slot
+        if (viewModel.hasContactsPermission) openPhonePicker()
+        else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
     }
 
     var showManualCoords by remember { mutableStateOf(false) }
@@ -734,42 +749,50 @@ internal fun ArriveSafeScreen(
 
             val contactsContent: @Composable () -> Unit = {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    GlassHeading("Arrival contacts")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassHeading("Arrival contacts")
+                        Spacer(Modifier.weight(1f))
+                        if (!viewModel.showSecondaryContact) {
+                            TextButton(
+                                onClick = { viewModel.showSecondaryContact = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 32.dp)
+                            ) {
+                                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add 2nd", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = viewModel.phoneNumber,
                         onValueChange = { viewModel.onPhoneNumberChanged(it) },
                         label = {
                             Text(
-                                if (viewModel.contactName.isNotEmpty()) "Notify: ${viewModel.contactName}"
-                                else "Emergency Contact Number"
+                                text = if (viewModel.contactName.isNotEmpty()) "Notify: ${viewModel.contactName}"
+                                else "Contact number",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
+                        placeholder = { Text("Phone number", maxLines = 1) },
                         singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        leadingIcon = { Icon(Icons.Default.Person, null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
                         trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = {
-                                        pickingContactSlot = 1
-                                        if (!viewModel.hasContactsPermission) {
-                                            permissionLauncher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
-                                        } else {
-                                            contactPickerLauncher.launch(null)
-                                        }
-                                    }
-                                ) {
-                                    Icon(Icons.Default.Contacts, contentDescription = "Pick Contact")
-                                }
-                                if (!viewModel.showSecondaryContact) {
-                                    IconButton(onClick = { viewModel.showSecondaryContact = true }) {
-                                        Icon(Icons.Default.PersonAdd, contentDescription = "Add 2nd Contact")
-                                    }
-                                }
+                            IconButton(
+                                onClick = { pickContact(1) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Default.Contacts, contentDescription = "Pick Contact", modifier = Modifier.size(20.dp))
                             }
                         }
                     )
@@ -780,30 +803,31 @@ internal fun ArriveSafeScreen(
                             onValueChange = { viewModel.onSecondaryPhoneChanged(it) },
                             label = {
                                 Text(
-                                    if (viewModel.secondaryContactName.isNotEmpty()) "2nd: ${viewModel.secondaryContactName}"
-                                    else "2nd Contact Number"
+                                    text = if (viewModel.secondaryContactName.isNotEmpty()) "2nd: ${viewModel.secondaryContactName}"
+                                    else "2nd contact number",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
+                            placeholder = { Text("Phone number", maxLines = 1) },
                             singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            leadingIcon = { Icon(Icons.Default.Person, null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
                             trailingIcon = {
-                                Row {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
-                                        onClick = {
-                                            pickingContactSlot = 2
-                                            if (!viewModel.hasContactsPermission) {
-                                                permissionLauncher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
-                                            } else {
-                                                contactPickerLauncher.launch(null)
-                                            }
-                                        }
+                                        onClick = { pickContact(2) },
+                                        modifier = Modifier.size(40.dp)
                                     ) {
-                                        Icon(Icons.Default.Contacts, contentDescription = "Pick 2nd Contact")
+                                        Icon(Icons.Default.Contacts, contentDescription = "Pick 2nd Contact", modifier = Modifier.size(20.dp))
                                     }
-                                    IconButton(onClick = { viewModel.removeSecondaryContact() }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove 2nd Contact")
+                                    IconButton(
+                                        onClick = { viewModel.removeSecondaryContact() },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Remove 2nd Contact", modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -901,14 +925,7 @@ internal fun ArriveSafeScreen(
                     viewModel.startGeminiLive()
                 }
             },
-            onPickContactClick = {
-                pickingContactSlot = 1
-                if (!viewModel.hasContactsPermission) {
-                    permissionLauncher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
-                } else {
-                    contactPickerLauncher.launch(null)
-                }
-            },
+            onPickContactClick = { pickContact(1) },
             onDismiss = { viewModel.showAssistantSheet = false }
         )
     }

@@ -2189,9 +2189,7 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onPhoneNumberChanged(number: String) {
-        phoneNumber = number
-        prefs.edit().putString("last_phone", number).apply()
-        saveAllPhones()
+        if (number != phoneNumber) onContactSelected("", number)
     }
 
     fun onContactSelected(name: String, number: String) {
@@ -2202,12 +2200,11 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onSecondaryPhoneChanged(number: String) {
-        secondaryPhone = number
-        prefs.edit().putString("last_phone_2", number).apply()
-        saveAllPhones()
+        if (number != secondaryPhone) onSecondaryContactSelected("", number)
     }
 
     fun onSecondaryContactSelected(name: String, number: String) {
+        showSecondaryContact = true
         secondaryContactName = name
         secondaryPhone = number
         prefs.edit()
