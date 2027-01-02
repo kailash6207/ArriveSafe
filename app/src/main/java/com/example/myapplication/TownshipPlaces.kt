@@ -49,6 +49,50 @@ internal object TownshipPlaces {
     }
 
     private val entries = listOf(
+        // Anupuram residential blocks, quarter blocks and towers from verified public map listings.
+        // Pin identified on the map by an Anupuram user.
+        entry("Vaigai Block", "Anupuram", 12.562118, 80.123425),
+        entry("Narmada Block", "Anupuram", 12.5615154, 80.1242006, "Narmada"),
+        entry("Godhavari Block", "Anupuram", 12.5622094, 80.1242904, "Godavari Block", "Godhavari", "Godavari"),
+        entry("Saraswathi Block", "Anupuram", 12.5622296, 80.1254332, "Saraswati Block", "Saraswathi", "Saraswati"),
+        entry("Rohini Block", "Anupuram", 12.5619449, 80.12672, "Rohini"),
+        entry("Bharani Block", "Anupuram", 12.562221, 80.1262787, "Barani Block", "Bharani", "Barani"),
+        entry("Swathi Block", "Anupuram", 12.5616283, 80.1275973, "Swathi"),
+        entry("Sarayu Block", "Anupuram", 12.5618166, 80.1252581, "Sarayu Building", "Sarayu"),
+        entry("Krishna Block", "Anupuram", 12.5624875, 80.1242045, "Krishna"),
+        entry("Cauvery Block", "Anupuram", 12.5625312, 80.1234047, "Kaveri Block", "Cauvery", "Kaveri"),
+        entry("Yamuna Block", "Anupuram", 12.5627553, 80.125139, "Yamuna", "Jamuna Block", "Jamuna"),
+        entry("Palar Block", "Anupuram", 12.562818, 80.123112, "Palar"),
+        entry("Ganga Block", "Anupuram", 12.5630008, 80.1238741, "Ganga"),
+        entry("Kili Block", "Anupuram", 12.5630953, 80.1221501, "Kili"),
+        entry("Kuil Block", "Anupuram", 12.5639423, 80.1224384, "Kuil", "Kuyil Block", "Kuyil"),
+        entry("Myna Block", "Anupuram", 12.5635535, 80.1225138, "Myna"),
+        entry("Kalidas Block", "Anupuram", 12.5596599, 80.1298338, "Kalidas"),
+        entry("Valluvar A Block", "Anupuram", 12.5580272, 80.1291846, "Valluvar A"),
+        entry("Valluvar B Block", "Anupuram", 12.5582599, 80.1294899, "Valluvar B"),
+        entry("Valluvar C Block", "Anupuram", 12.5580465, 80.129708, "Valluvar C"),
+        entry("Valluvar D Block", "Anupuram", 12.5577252, 80.1294027, "Valluvar D"),
+        entry("Valluvar E Block", "Anupuram", 12.557461, 80.1294463, "Valluvar E"),
+        entry("Thendral Block", "Anupuram", 12.558996, 80.1295793, "Thendral"),
+        entry("Kumudham Block", "Anupuram", 12.5651809, 80.1235472, "Kumudam Block", "Kumudham", "Kumudam"),
+        entry("Rosaa Block", "Anupuram", 12.5650304, 80.1238956, "Rosaa", "Roja Block", "Roja", "Rosa Block"),
+        entry("Kurinji Block", "Anupuram", 12.5658605, 80.1238955, "Kurinji", "Kurinji Apartment"),
+        entry("Thamarai Block", "Anupuram", 12.5643655, 80.1232957, "Thamarai"),
+        entry("Malligai Block", "Anupuram", 12.5654552, 80.1226759, "Malligai Building", "Malligai"),
+        entry("Shenbagam Block", "Anupuram", 12.5654568, 80.1255364, "Shenbagam", "Senbagam Block", "Senbagam"),
+        entry("Sampangi Block", "Anupuram", 12.5640491, 80.1248875, "Sampangi", "Sampangi D type Apartment"),
+        entry("Samanthi Block", "Anupuram", 12.5644177, 80.125364, "Samanthi Tower", "Samanthi Tower Block", "Samanthi"),
+        entry("Amaravathi Block", "Anupuram", 12.5637719, 80.1257882, "Amaravathi Tower", "Amaravathi Tower Block", "Amaravathi"),
+        entry("Thamirabarani Block", "Anupuram", 12.5592908, 80.1278421, "Thamirabarani Tower", "Thamirabharani Block",
+            "Thamirabharani Tower", "Thamirabarani"),
+        entry("Manimutharu Block", "Anupuram", 12.5601806, 80.1279333, "Manimutharu Tower Block", "Manimutharu Tower", "Manimutharu"),
+        entry("Chevvanthi Block", "Anupuram", 12.5637339, 80.1312726, "Chevvanthi", "Chevvanthi Tower Building", "Sevvanthi Block"),
+        entry("Sembaruthi Block", "Anupuram", 12.5638994, 80.1318372, "Sembaruthi", "Sembaruthi D type Apartment", "Chembaruthi Block"),
+        entry("Podhigai Block", "Anupuram", 12.5630825, 80.1323657, "Podhigai", "Pothigai Block", "Podhigai D and E type Apartment"),
+        entry("Kalvarayan Block", "Anupuram", 12.5640637, 80.1331952, "Kalvarayan"),
+        entry("Mullai Block", "Anupuram", 12.5664498, 80.1243486, "Mullai Apartments", "Mullai Appartment", "Mullai"),
+        entry("Tower Block 1", "Anupuram", 12.5600962, 80.1288356, "Tower Block1", "Bhavini Tower Block 1"),
+        entry("Tower Block 2", "Anupuram", 12.5596629, 80.1315696, "Bhavini Tower Block 2"),
         // Anupuram: public venue listings, GSO facility names, and the AIC–HBNI office address.
         entry("NESCO Office", "Anupuram", 12.5630594, 80.1286521, "Nuclear Employees Sports and Cultural Organization"),
         entry("Atomic Energy Central School", "Anupuram", 12.5613992, 80.1290954, "AECS"),
@@ -120,10 +164,17 @@ internal object TownshipPlaces {
         }
     }
 
-    fun nameAtPin(lat: Double, lon: Double): PlaceResult? {
+    val mapLabels = entries.filter { it.labelNearbyPin }.map { it.place }
+
+    fun nameAtPin(
+        lat: Double, lon: Double,
+        distanceMeters: (Double, Double, Double, Double) -> Float = LocationHelper::distanceMeters
+    ): PlaceResult? {
         if (lat !in 12.49..12.57 || lon !in 80.11..80.17) return null
-        return entries.asSequence().filter { it.labelNearbyPin }
-            .map { it.place to LocationHelper.distanceMeters(lat, lon, it.place.latitude, it.place.longitude) }
+        mapLabels.firstOrNull { it.latitude == lat && it.longitude == lon }?.let { return it }
+        return mapLabels.asSequence()
+            .filter { kotlin.math.abs(lat - it.latitude) < 0.0002 && kotlin.math.abs(lon - it.longitude) < 0.0002 }
+            .map { it to distanceMeters(lat, lon, it.latitude, it.longitude) }
             .filter { (_, distance) -> distance <= 18f }
             .minByOrNull { it.second }?.first
     }

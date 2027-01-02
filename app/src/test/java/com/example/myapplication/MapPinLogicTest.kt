@@ -8,7 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MapPinLogicTest {
-    private val initialLat = 12.563059
+    // Synthetic pin away from known buildings for fallback-geocoder tests.
+    private val initialLat = 12.573059
     private val initialLon = 80.128652
     private val initialAddress = "Anupuram, Tamil Nadu 603127, India"
 
@@ -44,6 +45,24 @@ class MapPinLogicTest {
             kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
             kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
         return (earthRadius * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))).toFloat()
+    }
+
+    @Test
+    fun vaigaiBlockOverridesGenericAddressButNotAnEditedName() {
+        val lat = 12.562118
+        val lon = 80.123425
+        val generic = "Kanchipuram 20, Anupuram, India"
+        val address = "Kanchipuram 20, H47F+296, Anupuram, India"
+        val pin = MapPinLogic.resolve(
+            lat, lon, lat, lon, generic, address, null, null, false, null,
+            PlaceResult(generic, address, lat, lon), ::haversineMeters
+        )
+        assertEquals("Vaigai Block, Anupuram", pin.name)
+        assertEquals(TownshipPlaces.search("Vaigai").single(), pin.preferredPlace)
+        assertTrue(pin.preferredPlace in TownshipPlaces.mapLabels)
+        assertEquals(pin.name, resolve(lat + 0.00008, lon).name)
+        assertEquals("Home", resolve(lat, lon, enteredName = "Home").name)
+        assertNull(resolve(lat + 0.00025, lon).preferredPlace)
     }
 
     @Test
@@ -105,7 +124,7 @@ class MapPinLogicTest {
     @Test
     fun movingThePinAwayFromSearchResultDropsSearchedName() {
         val search = PlaceResult("Pudupattinam Bus Stop, Pudupattinam", "Pudupattinam, Tamil Nadu", 12.50365, 80.15098)
-        val movedLat = search.latitude + 0.00003 // about 3 m away
+        val movedLat = search.latitude + 0.00025 // beyond the local stop's 18 m label radius
         val nearby = PlaceResult("Pudupattinam", "Pudupattinam, Tamil Nadu 603102, India", movedLat, search.longitude)
         val pin = resolve(
             lat = movedLat,

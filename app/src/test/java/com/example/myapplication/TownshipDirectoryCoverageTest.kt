@@ -90,6 +90,86 @@ class TownshipDirectoryCoverageTest {
     }
 
     @Test
+    fun anupuramBlocksResolveByNameAliasAndSpelling() {
+        val blockQueries = mapOf(
+            "Kumudham Block" to listOf("Kumudham Block, Anupuram", "kumudham block anupuram", "Kumudam Block", "Kumudham"),
+            "Thamarai Block" to listOf("Thamarai Block Anupuram", "Thamarai"),
+            "Malligai Block" to listOf("Malligai Block", "Malligai Building", "Malligai Anupuram"),
+            "Shenbagam Block" to listOf("Shenbagam Block", "Shenbagam", "Senbagam Block"),
+            "Narmada Block" to listOf("Narmada Block", "Narmada"),
+            "Godhavari Block" to listOf("Godavari Block", "Godhavari Block", "Godavari"),
+            "Saraswathi Block" to listOf("Saraswati Block", "Saraswathi Block"),
+            "Rohini Block" to listOf("Rohini Block", "Rohini"),
+            "Bharani Block" to listOf("Bharani Block", "Barani Block"),
+            "Swathi Block" to listOf("Swathi Block"),
+            "Sarayu Block" to listOf("Sarayu Block", "Sarayu Building"),
+            "Krishna Block" to listOf("Krishna Block"),
+            "Cauvery Block" to listOf("Cauvery Block", "Kaveri Block"),
+            "Yamuna Block" to listOf("Yamuna Block", "Jamuna Block"),
+            "Palar Block" to listOf("Palar Block"),
+            "Ganga Block" to listOf("Ganga Block"),
+            "Kili Block" to listOf("Kili Block", "Kili"),
+            "Kuil Block" to listOf("Kuil Block", "Kuyil Block"),
+            "Myna Block" to listOf("Myna Block"),
+            "Kalidas Block" to listOf("Kalidas Block"),
+            "Valluvar A Block" to listOf("Valluvar A Block", "Valluvar A"),
+            "Valluvar B Block" to listOf("Valluvar B Block", "Valluvar B"),
+            "Valluvar C Block" to listOf("Valluvar C Block", "Valluvar C"),
+            "Valluvar D Block" to listOf("Valluvar D Block", "Valluvar D"),
+            "Valluvar E Block" to listOf("Valluvar E Block", "Valluvar E"),
+            "Thendral Block" to listOf("Thendral Block", "Thendral"),
+            "Rosaa Block" to listOf("Rosaa Block", "Roja Block", "Rosaa"),
+            "Kurinji Block" to listOf("Kurinji Block", "Kurinji Apartment"),
+            "Sampangi Block" to listOf("Sampangi Block", "Sampangi"),
+            "Samanthi Block" to listOf("Samanthi Block", "Samanthi Tower"),
+            "Amaravathi Block" to listOf("Amaravathi Block", "Amaravathi Tower"),
+            "Thamirabarani Block" to listOf("Thamirabarani Block", "Thamirabarani Tower", "Thamirabharani Block"),
+            "Manimutharu Block" to listOf("Manimutharu Block", "Manimutharu Tower Block"),
+            "Chevvanthi Block" to listOf("Chevvanthi Block", "Chevvanthi Tower Building"),
+            "Sembaruthi Block" to listOf("Sembaruthi Block", "Sembaruthi D type Apartment"),
+            "Podhigai Block" to listOf("Podhigai Block", "Pothigai Block"),
+            "Kalvarayan Block" to listOf("Kalvarayan Block", "Kalvarayan"),
+            "Mullai Block" to listOf("Mullai Block", "Mullai Apartments"),
+            "Tower Block 1" to listOf("Tower Block 1", "Tower Block1", "Bhavini Tower Block 1"),
+            "Tower Block 2" to listOf("Tower Block 2", "Bhavini Tower Block 2")
+        )
+        for ((expected, queries) in blockQueries) {
+            for (query in queries) {
+                val match = TownshipPlaces.search(query).firstOrNull { it.name == "$expected, Anupuram" }
+                assertTrue("'$query' did not resolve to $expected", match != null)
+            }
+        }
+        // Searching for the generic word "block" should list the known blocks instead of only Vaigai.
+        val blocks = TownshipPlaces.search("block")
+        assertTrue(blocks.map { it.name }.containsAll(listOf(
+            "Vaigai Block, Anupuram", "Kumudham Block, Anupuram", "Thamarai Block, Anupuram",
+            "Malligai Block, Anupuram", "Shenbagam Block, Anupuram", "Narmada Block, Anupuram"
+        )))
+        assertTrue(blocks.size > 30)
+    }
+
+    @Test
+    fun anupuramBlockPinsStayAtTheirListedCoordinates() {
+        val kumudham = TownshipPlaces.search("Kumudham Block").first()
+        assertEquals(12.5651809, kumudham.latitude, 0.0)
+        assertEquals(80.1235472, kumudham.longitude, 0.0)
+        val thamarai = TownshipPlaces.search("Thamarai Block").first()
+        assertEquals(12.5643655, thamarai.latitude, 0.0)
+        assertEquals(80.1232957, thamarai.longitude, 0.0)
+        val ganga = TownshipPlaces.search("Ganga Block").first()
+        assertEquals(12.5630008, ganga.latitude, 0.0)
+        assertEquals(80.1238741, ganga.longitude, 0.0)
+        val meters = { lat1: Double, lon1: Double, lat2: Double, lon2: Double ->
+            val dLat = (lat1 - lat2) * 111_320.0
+            val dLon = (lon1 - lon2) * 111_320.0 * Math.cos(Math.toRadians(lat1))
+            kotlin.math.hypot(dLat, dLon).toFloat()
+        }
+        assertEquals("Kumudham Block, Anupuram", TownshipPlaces.nameAtPin(12.5651809, 80.1235472, meters)?.name)
+        assertEquals("Thamarai Block, Anupuram", TownshipPlaces.nameAtPin(12.5643655, 80.1232957, meters)?.name)
+        assertEquals("Vaigai Block, Anupuram", TownshipPlaces.nameAtPin(12.562118, 80.123425, meters)?.name)
+    }
+
+    @Test
     fun newPinsStayAtTheirVerifiedCoordinates() {
         val bank = TownshipPlaces.search("Indian Bank Anupuram").single()
         assertEquals(12.562469, bank.latitude, 0.0)

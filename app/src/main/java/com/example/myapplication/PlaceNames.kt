@@ -99,6 +99,19 @@ internal object PlaceNames {
         }
     }
 
+    fun mapMatches(
+        query: String, places: List<PlaceResult>, center: MapPoint?,
+        distance: (Double, Double, Double, Double) -> Float = LocationHelper::distanceMeters
+    ): List<PlaceResult> {
+        val unique = places.filter { LocationHelper.isValidLatLon(it.latitude, it.longitude) }
+            .distinctBy { it.latitude to it.longitude }
+        // Stable ranking uses distance to break ties between equally relevant names.
+        val ordered = if (center == null) unique else unique.sortedBy {
+            distance(center.latitude, center.longitude, it.latitude, it.longitude)
+        }
+        return rank(query, ordered).take(20)
+    }
+
     fun rank(query: String, places: List<PlaceResult>): List<PlaceResult> {
         val terms = words(query)
         val areas = mutableSetOf<String>()

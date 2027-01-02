@@ -12,6 +12,10 @@ Requires Android 7.0 or newer, hardware-backed Android Keystore, and a phone tha
 
 ### Maps
 
+**Map Pin** needs no Google API key or billing account. Tap a place label or drag the map, enter a building name and tap the bookmark icon to save it on your phone. Saved labels appear with a star. Choose **Use this pin** to set the arrival destination. **Google Maps** opens the point externally; **Directions** opens external navigation when in-app routing is not configured.
+
+**Offline names** searches saved and township places plus any imported index without online name lookup. Leaflet 1.9.4 is bundled with its license in `app/src/main/assets/leaflet`. Uncached street, satellite and hybrid imagery still requires internet access.
+
 The map picker uses Leaflet with OpenStreetMap street tiles. Submitted searches can use Photon and Nominatim; Android’s geocoder is also available. Places missing from these indexes can still be selected with coordinates or a Google Maps share link.
 
 Debug builds use the public Photon and FOSSGIS OSRM services for occasional testing. **Preview route** requests an online route from the current location to the pin for driving, cycling, or walking. It shows an estimated distance and time without live traffic. Arrival monitoring still uses straight-line distance.
@@ -20,7 +24,7 @@ For release builds, set the Gradle properties `arriveSafePhotonUrl` and `arriveS
 
 ### Township places
 
-Places in the DAE townships of Anupuram, Kalpakkam, Sadras, and Pudupattinam that are missing from OpenStreetMap are listed in `TownshipPlaces.kt`. They are searchable by name, full name, or alias, and keep the coordinates recorded in `Township.csv` or a verified public listing. Township entries with no verified pin are intentionally left out rather than guessed.
+Places in the DAE townships of Anupuram, Kalpakkam, Sadras, and Pudupattinam that are missing from OpenStreetMap are listed in `TownshipPlaces.kt`. They are searchable by name, full name, or alias, and keep the coordinates recorded in `Township.csv` or a verified public listing. This includes Anupuram's named residential blocks and towers (such as Kumudham, Thamarai, Malligai, Ganga, Cauvery, and the Valluvar blocks). Township entries with no verified pin are intentionally left out rather than guessed.
 
 ### Offline place names
 

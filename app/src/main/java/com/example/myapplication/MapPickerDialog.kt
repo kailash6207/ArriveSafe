@@ -12,6 +12,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Remove
@@ -60,6 +63,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 private enum class MapLayerStyle(val id: String, val label: String) {
     STREET("street", "Map"),
@@ -71,7 +75,7 @@ private val AccentGreen = Color(0xFF047857)
 private val ConfirmGreen = Color(0xFF16A34A)
 
 /**
- * Full-screen map pin picker (OpenStreetMap streets and Esri imagery).
+ * Full-screen map pin picker (Leaflet with OpenStreetMap and Esri).
  * Features a fixed centered crosshair pin (pan-to-place + tap-to-jump), built-in search bar,
  * high-contrast floating controls, and live reverse-geocoded address preview.
  */
@@ -87,12 +91,15 @@ internal fun MapPickerDialog(
     userAccuracyMeters: Float? = null,
     radiusMeters: Float,
     findSavedPlaceNearPin: (lat: Double, lon: Double) -> PlaceResult?,
+    savedPlaces: List<PlaceResult>,
+    onSavePlace: (Double, Double, String, String) -> Unit,
     onResolveAddress: suspend (lat: Double, lon: Double) -> Pair<String, String>? = { _, _ -> null },
-    onSearchPlaces: suspend (query: String, offlineOnly: Boolean) -> List<PlaceResult>,
+    onSearchPlaces: suspend (String, Boolean, MapPoint, Boolean) -> List<PlaceResult>,
     offlinePlacesInstalled: Boolean,
     importingOfflinePlaces: Boolean,
     onImportOfflinePlaces: (Uri) -> Unit,
     onSearchInMaps: (String) -> Unit,
+    onPinDirections: (Double, Double) -> Unit,
     onPreviewRoute: suspend (Double, Double, RouteMode) -> RoutePreview,
     onConfirm: (lat: Double, lon: Double, name: String, address: String) -> Unit,
     onDismiss: () -> Unit
@@ -120,6 +127,21 @@ internal fun MapPickerDialog(
     }
     var nearbyPin by remember { mutableStateOf<PlaceResult?>(null) }
     var enteredName by remember { mutableStateOf<String?>(null) }
+    var replacement by remember { mutableStateOf<PlaceResult?>(null) }
+    replacement?.let { place ->
+        AlertDialog(
+            onDismissRequest = { replacement = null },
+            title = { Text("Move saved place?") },
+            text = { Text("“${place.name}” is already saved. Replace its location with this pin?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSavePlace(place.latitude, place.longitude, place.name, place.address)
+                    replacement = null
+                }) { Text("Replace") }
+            },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text("Cancel") } }
+        )
+    }
     val pin = MapPinLogic.resolve(
         selectedLat = selectedLat,
         selectedLon = selectedLon,
@@ -160,16 +182,44 @@ internal fun MapPickerDialog(
     var isSearching by remember { mutableStateOf(false) }
     var showNoResults by remember { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
-    fun startSearch(query: String) {
+    fun selectPlace(place: PlaceResult) {
+        focusManager.clearFocus()
+        searchJob?.cancel()
+        isSearching = false
+        searchResults = emptyList()
+        showNoResults = false
+        searchPin = place
+        offlineSearchPin = offlineOnly
+        enteredName = null
+        selectedLat = place.latitude
+        selectedLon = place.longitude
+        isPanning = false
+        webViewRef?.evaluateJavascript("flyPinTo(${place.latitude}, ${place.longitude}, 17);", null)
+    }
+
+    LaunchedEffect(webViewRef, isMapLoading, searchResults) {
+        if (!isMapLoading) {
+            val markers = JSONArray(searchResults.mapIndexed { index, place ->
+                listOf(place.latitude, place.longitude, place.name, index)
+            })
+            webViewRef?.evaluateJavascript("setSearchPlaces($markers);", null)
+        }
+    }
+
+    var submitted by remember { mutableStateOf(false) }
+    fun startSearch(query: String, explicit: Boolean) {
         if (query.isEmpty()) return
+        submitted = explicit
         searchJob?.cancel()
         searchResults = emptyList()
         showNoResults = false
         isSearching = true
         searchJob = scope.launch {
             try {
-                searchResults = onSearchPlaces(query, offlineOnly)
-                showNoResults = searchResults.isEmpty()
+                val matches = onSearchPlaces(query, offlineOnly, MapPoint(selectedLat, selectedLon), explicit)
+                if (!currentCoroutineContext().isActive) return@launch
+                searchResults = matches
+                showNoResults = matches.isEmpty() && (explicit || offlineOnly)
             } finally {
                 if (currentCoroutineContext().isActive) isSearching = false
             }
@@ -180,7 +230,7 @@ internal fun MapPickerDialog(
         val query = searchQuery.trim()
         if (query.isEmpty()) return
         focusManager.clearFocus()
-        startSearch(query)
+        startSearch(query, explicit = true)
     }
 
     // Live suggestions while typing, matching the home-screen search behavior.
@@ -188,13 +238,20 @@ internal fun MapPickerDialog(
         val query = searchQuery.trim()
         if (query.length < 2) return@LaunchedEffect
         delay(350L)
-        if (!isSearching && searchResults.isEmpty() && !showNoResults) startSearch(query)
+        if (!submitted && !isSearching && searchResults.isEmpty() && !showNoResults) startSearch(query, explicit = false)
     }
 
     LaunchedEffect(userLat, userLon, userAccuracyMeters, isMapLoading) {
         if (!isMapLoading && userLat != null && userLon != null) {
             val accVal = userAccuracyMeters ?: 0f
             webViewRef?.evaluateJavascript("updateUserLocation($userLat, $userLon, $accVal);", null)
+        }
+    }
+
+    LaunchedEffect(webViewRef, isMapLoading, savedPlaces) {
+        if (!isMapLoading) {
+            val labels = JSONArray(savedPlaces.asReversed().map { listOf(it.latitude, it.longitude, it.name) })
+            webViewRef?.evaluateJavascript("setSavedPlaces($labels);", null)
         }
     }
 
@@ -206,10 +263,10 @@ internal fun MapPickerDialog(
     }
 
     // Debounced live address lookup when pin settles
-    LaunchedEffect(selectedLat, selectedLon, isPanning, preferredPlace) {
+    LaunchedEffect(selectedLat, selectedLon, isPanning, preferredPlace, offlineOnly) {
         val lat = selectedLat
         val lon = selectedLon
-        if (isPanning || preferredPlace?.address?.isNotBlank() == true || !LocationHelper.isValidLatLon(lat, lon)) {
+        if (offlineOnly || isPanning || preferredPlace?.address?.isNotBlank() == true || !LocationHelper.isValidLatLon(lat, lon)) {
             return@LaunchedEffect
         }
         delay(1_000L)
@@ -217,18 +274,12 @@ internal fun MapPickerDialog(
         nearbyPin = PlaceResult(name, address, lat, lon)
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
-            webViewRef = null
-        }
-    }
-
     BackHandler(onBack = {
         if (routeMode != null) {
             closeRoutePreview()
-        } else if (searchResults.isNotEmpty() || showNoResults) {
+        } else if (isSearching || searchResults.isNotEmpty() || showNoResults) {
+            searchJob?.cancel()
+            isSearching = false
             searchResults = emptyList()
             showNoResults = false
         } else {
@@ -240,8 +291,8 @@ internal fun MapPickerDialog(
         Box(modifier) {
             val htmlContent = remember(initialLat, initialLon, radiusMeters) {
                 buildLeafletHtml(
-                    initLat = initialLat,
-                    initLon = initialLon,
+                    initLat = selectedLat,
+                    initLon = selectedLon,
                     userLat = userLat,
                     userLon = userLon,
                     userAccuracyMeters = userAccuracyMeters,
@@ -265,6 +316,16 @@ internal fun MapPickerDialog(
                     settings.userAgentString += " ArriveSafe-Android/1.0"
                     webChromeClient = WebChromeClient()
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            val file = when (request.url.toString()) {
+                                "https://appassets.androidplatform.net/leaflet.js" -> "leaflet.js"
+                                "https://appassets.androidplatform.net/leaflet.css" -> "leaflet.css"
+                                else -> return null
+                            }
+                            val type = if (file.endsWith(".js")) "application/javascript" else "text/css"
+                            return WebResourceResponse(type, "UTF-8", ctx.assets.open("leaflet/$file"))
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val target = request.url
                             if (request.isForMainFrame && request.hasGesture() && target.scheme == "https" &&
@@ -282,6 +343,16 @@ internal fun MapPickerDialog(
                     addJavascriptInterface(
                         object {
                             @JavascriptInterface
+                            fun onResultTap(index: Int, lat: Double, lon: Double) {
+                                post {
+                                    val place = searchResults.getOrNull(index) ?: return@post
+                                    if (routeMode == null && place.latitude == lat && place.longitude == lon) {
+                                        selectPlace(place)
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
                             fun onMapReady() {
                                 post { isMapLoading = false }
                             }
@@ -294,7 +365,10 @@ internal fun MapPickerDialog(
                             @JavascriptInterface
                             fun onPinSettled(lat: Double, lon: Double) {
                                 post {
-                                    if (routeMode != null) return@post
+                                    if (routeMode != null || !LocationHelper.isValidLatLon(lat, lon)) return@post
+                                    if (LocationHelper.distanceMeters(selectedLat, selectedLon, lat, lon) > 1f) {
+                                        enteredName = null
+                                    }
                                     selectedLat = lat
                                     selectedLon = lon
                                     isPanning = false
@@ -304,12 +378,16 @@ internal fun MapPickerDialog(
                         "AndroidBridge"
                     )
                     loadDataWithBaseURL("https://appassets.androidplatform.net/", htmlContent, "text/html", "UTF-8", null)
-                    post { webViewRef = this }
+                    webViewRef = this
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { view ->
+                if (webViewRef === view) webViewRef = null
+                view.stopLoading()
+                view.destroy()
+            }
         )
-
         // Centered sharp target crosshair + teardrop pin (pan-to-place UX: finger never obscures target!)
         if (!isMapLoading && activeRouteMode == null) Box(
             modifier = Modifier.align(Alignment.Center),
@@ -384,7 +462,10 @@ internal fun MapPickerDialog(
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                     }
                     Text(
-                        if (mapLoadTimedOut) "Map unavailable. Check your connection or use Current." else "Loading map…",
+                        when {
+                            !mapLoadTimedOut -> "Loading map…"
+                            else -> "Map unavailable. Check your connection or use Current."
+                        },
                         color = colors.onSurface,
                         fontSize = 14.sp
                     )
@@ -442,7 +523,11 @@ internal fun MapPickerDialog(
                     ) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = if (offlineOnly) "Name, country or #GeoNames ID" else "Search places or addresses",
+                                text = when {
+                                    offlineOnly && offlinePlacesInstalled -> "Name, country or #GeoNames ID"
+                                    offlineOnly -> "Saved or township place"
+                                    else -> "Search places or addresses"
+                                },
                                 color = colors.onSurfaceVariant,
                                 fontSize = 14.sp,
                                 maxLines = 1,
@@ -454,6 +539,7 @@ internal fun MapPickerDialog(
                             onValueChange = {
                                 searchJob?.cancel()
                                 searchQuery = it
+                                submitted = false
                                 isSearching = false
                                 searchResults = emptyList()
                                 showNoResults = false
@@ -479,9 +565,12 @@ internal fun MapPickerDialog(
                             strokeWidth = 2.dp,
                             color = colors.primary
                         )
-                    } else if (searchQuery.isNotEmpty()) {
+                    }
+                    if (searchQuery.isNotEmpty()) {
                         IconButton(
                             onClick = {
+                                searchJob?.cancel()
+                                isSearching = false
                                 searchQuery = ""
                                 searchResults = emptyList()
                                 showNoResults = false
@@ -490,7 +579,7 @@ internal fun MapPickerDialog(
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Clear", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(
+                        if (!isSearching || !submitted) IconButton(
                             onClick = { search() },
                             modifier = Modifier.size(38.dp)
                         ) {
@@ -523,24 +612,15 @@ internal fun MapPickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        val map = webViewRef ?: return@clickable
-                                        if (isMapLoading) return@clickable
-                                        focusManager.clearFocus()
-                                        searchResults = emptyList()
-                                        searchPin = place
-                                        offlineSearchPin = offlineOnly
-                                        enteredName = null
-                                        selectedLat = place.latitude
-                                        selectedLon = place.longitude
-                                        isPanning = false
-                                        map.evaluateJavascript("flyPinTo(${place.latitude}, ${place.longitude}, 17);", null)
-                                    }
+                                    .clickable(enabled = !isMapLoading) { selectPlace(place) }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Place, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
+                                if (LocationHelper.isValidLatLon(selectedLat, selectedLon)) {
+                                    val meters = LocationHelper.distanceMeters(selectedLat, selectedLon, place.latitude, place.longitude)
+                                    Text(LocationHelper.formatDistance(meters), color = colors.primary, fontSize = 12.sp)
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     val title = if (place.isApproximateArea) "${place.name} (area match)" else place.name
                                     Text(title, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -558,7 +638,7 @@ internal fun MapPickerDialog(
             if (showNoResults) {
                 if (offlineOnly) {
                     Text(
-                        "No matches in the offline directory. Try the place name or add its country.",
+                        "No local matches. Try another name or turn off Offline names.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
@@ -567,27 +647,30 @@ internal fun MapPickerDialog(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (offlinePlacesInstalled) {
-                    FilterChip(
-                        selected = offlineOnly,
-                        onClick = {
-                            searchJob?.cancel()
-                            isSearching = false
-                            searchResults = emptyList()
-                            showNoResults = false
-                            offlineOnly = !offlineOnly
-                        },
-                        label = { Text("Offline names") }
-                    )
-                }
-                TextButton(
+                FilterChip(
+                    selected = offlineOnly,
+                    onClick = {
+                        searchJob?.cancel()
+                        isSearching = false
+                        searchResults = emptyList()
+                        showNoResults = false
+                        offlineOnly = !offlineOnly
+                        submitted = false
+                    },
+                    label = { Text("Offline names") }
+                )
+                if (searchQuery.isNotBlank() && !offlineOnly) TextButton(
+                    enabled = !isPanning && !isSearching,
+                    onClick = { search() }
+                ) { Text("Search this area") }
+                else TextButton(
                     enabled = !importingOfflinePlaces,
                     onClick = { offlineFilePicker.launch(arrayOf("*/*")) }
                 ) {
                     Text(when {
                         importingOfflinePlaces -> "Importing places…"
                         offlinePlacesInstalled -> "Replace index"
-                        else -> "Import offline places"
+                        else -> "Import places"
                     })
                 }
             }
@@ -651,14 +734,18 @@ internal fun MapPickerDialog(
             ) {
                 Column {
                     IconButton(
-                        onClick = { webViewRef?.evaluateJavascript("zoomPickerBy(1);", null) },
+                        onClick = {
+                            webViewRef?.evaluateJavascript("zoomPickerBy(1);", null)
+                        },
                         modifier = Modifier.size(44.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Zoom In", tint = colors.onSurface)
                     }
                     HorizontalDivider(modifier = Modifier.width(36.dp), color = colors.outlineVariant)
                     IconButton(
-                        onClick = { webViewRef?.evaluateJavascript("zoomPickerBy(-1);", null) },
+                        onClick = {
+                            webViewRef?.evaluateJavascript("zoomPickerBy(-1);", null)
+                        },
                         modifier = Modifier.size(44.dp)
                     ) {
                         Icon(Icons.Default.Remove, contentDescription = "Zoom Out", tint = colors.onSurface)
@@ -714,11 +801,29 @@ internal fun MapPickerDialog(
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val pinReady = !isPanning && !isMapLoading && LocationHelper.isValidLatLon(selectedLat, selectedLon)
+                val name = pinName.trim()
+                val existing = savedPlaces.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                val alreadySaved = existing != null &&
+                    LocationHelper.distanceMeters(selectedLat, selectedLon, existing.latitude, existing.longitude) <= 1f
                 OutlinedTextField(
                     value = pinName,
                     onValueChange = { enteredName = it },
                     label = { Text("Destination name for SMS") },
                     placeholder = { Text("Building or place name") },
+                    trailingIcon = {
+                        IconButton(
+                            enabled = pinReady && !alreadySaved && !LocationHelper.needsPinName(name),
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (existing == null) onSavePlace(selectedLat, selectedLon, name, pinAddress)
+                                else replacement = PlaceResult(name, pinAddress, selectedLat, selectedLon)
+                            }
+                        ) {
+                            if (alreadySaved) Icon(Icons.Default.Bookmark, "Saved on this phone")
+                            else Icon(Icons.Default.BookmarkBorder, "Save place on this phone")
+                        }
+                    },
                     maxLines = 2,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
@@ -729,7 +834,7 @@ internal fun MapPickerDialog(
                 )
                 Text(
                     text = when {
-                        !isPanning && enteredName == null && preferredPlace?.isSavedPlace == true -> "Saved place"
+                        !isPanning && alreadySaved -> "Saved on this phone"
                         !isPanning && pinAddress.isNotBlank() -> "Nearby address: $pinAddress"
                         else -> "Drag the map or tap to move the pin"
                     },
@@ -739,18 +844,34 @@ internal fun MapPickerDialog(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Text(
-                    "${LocationHelper.formatCoord(selectedLat)}, ${LocationHelper.formatCoord(selectedLon)}  •  ${radiusMeters.toInt()} m zone",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-
-                val pinReady = !isPanning && !isMapLoading && LocationHelper.isValidLatLon(selectedLat, selectedLon)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${LocationHelper.formatCoord(selectedLat)}, ${LocationHelper.formatCoord(selectedLon)}  •  ${radiusMeters.toInt()} m zone",
+                        modifier = Modifier.weight(1f),
+                        color = colors.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    TextButton(
+                        enabled = pinReady,
+                        onClick = {
+                            focusManager.clearFocus()
+                            onSearchInMaps("$selectedLat,$selectedLon")
+                        }
+                    ) {
+                        Text("Google Maps")
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (BuildConfig.ROUTING_URL.isNotBlank()) OutlinedButton(
+                    if (BuildConfig.ROUTING_URL.isBlank()) OutlinedButton(
+                        onClick = { onPinDirections(selectedLat, selectedLon) },
+                        enabled = pinReady,
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Directions") }
+                    else OutlinedButton(
                         onClick = {
                             val map = webViewRef ?: return@OutlinedButton
                             focusManager.clearFocus()
@@ -800,15 +921,18 @@ private fun buildLeafletHtml(
     val initUserCall = if (userLat != null && userLon != null) {
         "updateUserLocation($userLat, $userLon, ${userAccuracyMeters ?: 0f});"
     } else ""
+    val labels = JSONArray(TownshipPlaces.mapLabels.map {
+        listOf(it.latitude, it.longitude, it.name.substringBefore(','))
+    }).toString().replace("<", "\\u003c")
 
     return """
 <!DOCTYPE html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdn.jsdelivr.net; img-src data: https://tile.openstreetmap.org https://server.arcgisonline.com https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'" />
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src data: https://tile.openstreetmap.org https://server.arcgisonline.com; base-uri 'none'; form-action 'none'" />
+<link rel="stylesheet" href="/leaflet.css" />
+<script src="/leaflet.js"></script>
 <style>
   html, body {
     margin: 0;
@@ -816,6 +940,11 @@ private fun buildLeafletHtml(
     background: #e5e9f0;
   }
   #map { position: fixed; inset: 0; }
+  .township-label {
+    background: rgba(255,255,255,.94); color: #065f46; border: 1px solid #86bcae;
+    border-radius: 7px; padding: 3px 6px; font: 600 12px/16px sans-serif;
+    white-space: nowrap; box-shadow: 0 1px 4px #0003;
+  }
   .leaflet-control-attribution {
     background: rgba(255,255,255,0.85) !important;
     color: #334155 !important;
@@ -843,7 +972,7 @@ private fun buildLeafletHtml(
 </style>
 </head>
 <body>
-<div id="offline-banner">Map tiles are loading slowly or offline. Check internet connection or switch to Street/Hybrid.</div>
+<div id="offline-banner">Map imagery unavailable. Saved places and local labels still work.</div>
 <div id="map"></div>
 <script>
   var map = L.map('map', {
@@ -1056,6 +1185,69 @@ private fun buildLeafletHtml(
       reportSettledPin();
     }, 160);
   }
+
+  var townshipPlaces = $labels;
+  var searchPlaces = [];
+  function setSearchPlaces(places) {
+    searchPlaces = places;
+    drawTownshipLabels();
+  }
+  var savedPlaces = [];
+  function setSavedPlaces(places) {
+    savedPlaces = places;
+    drawTownshipLabels();
+  }
+  var townshipLayer = L.layerGroup().addTo(map);
+  function drawTownshipLabels() {
+    townshipLayer.clearLayers();
+    if (previewPin) return;
+    var bounds = map.getBounds(), center = map.getCenter(), boxes = [];
+    var visible = searchPlaces.concat(map.getZoom() >= 13 ? savedPlaces : [],
+      map.getZoom() >= 14 ? townshipPlaces : []);
+    visible.filter(function(p) { return bounds.contains([p[0], p[1]]); })
+      .sort(function(a,b) {
+        return Number(searchPlaces.includes(b)) - Number(searchPlaces.includes(a)) ||
+          Number(savedPlaces.includes(b)) - Number(savedPlaces.includes(a)) ||
+          center.distanceTo([a[0],a[1]]) - center.distanceTo([b[0],b[1]]);
+      })
+      .forEach(function(p) {
+        var point = L.latLng(p[0], p[1]);
+        var saved = savedPlaces.includes(p);
+        // The center pin already has its own Compose label.
+        var result = p.length === 4;
+        if (!result && center.distanceTo(point) <= (saved ? 25 : 18)) return;
+        var xy = map.latLngToContainerPoint(point);
+        var label = (saved ? '★ ' : '') + (p[2].length > 32 ? p[2].slice(0,31) + '…' : p[2]);
+        var width = label.length * 7 + 18;
+        var crowded = boxes.some(function(b) {
+          return Math.abs(xy.x - b.x) < (width + b.width)/2 && Math.abs(xy.y - b.y) < 30;
+        });
+        var text = document.createElement('span');
+        text.textContent = label;
+        var marker = L.circleMarker(point, {
+          radius:result ? 8 : 4, color:'#fff', weight:2, fillColor:result ? '#2563eb' : saved ? '#b45309' : '#047857', fillOpacity:1,
+          bubblingMouseEvents:false
+        }).addTo(townshipLayer);
+        function selectPlace() {
+          if (result) window.AndroidBridge.onResultTap(p[3], p[0], p[1]);
+          else flyPinTo(p[0], p[1], 17);
+        }
+        marker.on('click', selectPlace);
+        if (result) marker.bringToFront();
+        if (crowded) return;
+        boxes.push({x:xy.x, y:xy.y, width:width});
+        if (result) text.style.color = '#1d4ed8';
+        marker.bindTooltip(text, {
+          permanent:true, interactive:true, direction:'top', offset:[0,-4], className:'township-label'
+        });
+        L.DomEvent.on(marker.getTooltip().getElement(), 'click', function(event) {
+          L.DomEvent.stop(event);
+          selectPlace();
+        });
+      });
+  }
+  map.on('moveend', drawTownshipLabels);
+  drawTownshipLabels();
 
   map.on('dragstart', function() {
     if (previewPin) return;

@@ -28,7 +28,11 @@ internal object MapPinLogic {
             (offlineSearchPin || !it.isApproximateArea) &&
                 distanceMeters(selectedLat, selectedLon, it.latitude, it.longitude) <= 1f
         }
-        val preferredPlace = selectedPlace ?: savedPlace
+        // Preserve custom labels, but replace geocoder-generated address labels at known venues.
+        val customInitial = atInitialPin && !LocationHelper.needsPinName(initialName) &&
+            !initialAddress.startsWith(initialName.substringBefore(',').trim(), ignoreCase = true)
+        val preferredPlace = selectedPlace ?: savedPlace ?: if (customInitial) null
+            else TownshipPlaces.nameAtPin(selectedLat, selectedLon, distanceMeters)
         val nearbyPlace = nearbyPin?.takeIf { it.latitude == selectedLat && it.longitude == selectedLon }
         val name = enteredName ?: when {
             preferredPlace != null -> preferredPlace.name

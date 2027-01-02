@@ -1609,10 +1609,15 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         val lat = latitude.toDoubleOrNull() ?: return
         val lon = longitude.toDoubleOrNull() ?: return
         val name = destinationName.trim().ifEmpty { "Pinned Location" }
+        saveMapBookmark(lat, lon, name, resolvedAddress)
+    }
+
+    fun saveMapBookmark(lat: Double, lon: Double, name: String, address: String) {
+        if (name.isBlank() || !LocationHelper.isValidLatLon(lat, lon)) return
         val updated = savedPlaces.filterNot { it.name.equals(name, ignoreCase = true) } +
             PlaceResult(
                 name = name,
-                address = resolvedAddress.ifEmpty { "Saved Pin: ${LocationHelper.formatCoord(lat)}, ${LocationHelper.formatCoord(lon)}" },
+                address = address.ifEmpty { "Saved Pin: ${LocationHelper.formatCoord(lat)}, ${LocationHelper.formatCoord(lon)}" },
                 latitude = lat,
                 longitude = lon,
                 isSavedPlace = true
@@ -1734,11 +1739,24 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    internal suspend fun searchPlacesForMapPicker(query: String, offlineOnly: Boolean): List<PlaceResult> {
-        if (!offlineOnly || LocationHelper.isCoordinateOrMapsInput(query)) return resolvePlacesForAssistant(query)
+    internal suspend fun searchPlacesForMapPicker(
+        query: String, offlineOnly: Boolean, center: MapPoint, submitted: Boolean
+    ): List<PlaceResult> {
+        if (LocationHelper.isCoordinateOrMapsInput(query)) {
+            if (!offlineOnly && submitted) return resolvePlacesForAssistant(query)
+            return listOfNotNull(LocationHelper.parseCoordinatesOrMapsLink(query, resolveShortLinks = false))
+        }
         val local = findSavedPlaces(query) + TownshipPlaces.search(query)
         return withContext(Dispatchers.IO) {
-            (local + offlinePlaces.search(query)).distinctBy { it.latitude to it.longitude }.take(20)
+            val indexed = offlinePlaces.search(query)
+            if (offlineOnly) return@withContext (local + indexed)
+                .distinctBy { it.latitude to it.longitude }.take(20)
+            val bias = center.takeUnless { it.latitude == 0.0 && it.longitude == 0.0 }
+            val online = searchOnlinePlaces(
+                LocationHelper.normalizePlaceSearch(query), bias?.latitude, bias?.longitude,
+                limit = 15, explicitSearch = submitted
+            )
+            PlaceNames.mapMatches(query, local + exactRecent(query) + online + indexed, bias)
         }
     }
 
@@ -1828,6 +1846,11 @@ class ArriveSafeViewModel(application: Application) : AndroidViewModel(applicati
             Uri.parse("geo:0,0?q=$encoded"),
             Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")
         )
+    }
+
+    fun openPinDirections(context: Context, lat: Double, lon: Double) {
+        val uri = Uri.parse(LocationHelper.directionsUrl(lat, lon) ?: return)
+        launchMaps(context, uri, uri)
     }
 
     fun openDirections(context: Context) {

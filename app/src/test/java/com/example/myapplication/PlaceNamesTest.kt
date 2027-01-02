@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaceNamesTest {
+    @Test fun pickerKeepsDistinctNearbyBranchesAndPrefersTheMapCenter() {
+        val near = PlaceResult("Cafe", "North", 12.01, 80.0)
+        val far = near.copy(latitude = 13.0, address = "South")
+        val saved = near.copy(name = "My Cafe", isSavedPlace = true, latitude = 12.02)
+        val results = PlaceNames.mapMatches("Cafe", listOf(saved, far, near, near.copy(name = "Duplicate"),
+            near.copy(latitude = Double.NaN)), MapPoint(12.0, 80.0)) { a, _, b, _ ->
+            kotlin.math.abs(a - b).toFloat()
+        }
+        assertEquals(listOf(near, far, saved), results)
+    }
+
     @Test fun directAreaWinsOverBookmarkAddressAndKeepsOtherRegions() {
         val bookmark = PlaceResult("vit chennai", "Anupuram, Tamil Nadu, India", 12.56, 80.12, isSavedPlace = true)
         val area = PlaceResult("Anupuram, Tamil Nadu, India", "", 12.56, 80.13, isApproximateArea = true)
